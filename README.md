@@ -4,6 +4,10 @@
 
 ---
 
+## Preview
+
+![Vozlens text-to-speech workspace on desktop and mobile](docs/images/project-preview.jpg)
+
 ## Features
 
 | Feature | Description |

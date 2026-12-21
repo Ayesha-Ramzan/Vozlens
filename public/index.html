@@ -70,8 +70,17 @@ tailwind.config = {
 /* live speaking word highlight */
 .speaking-word { background: #1F2937; color: white; border-radius: 3px; padding: 0 2px; }
 
+/* === PROFESSIONAL DESIGN SYSTEM === */
+::selection { background: #1F2937; color: #FFFFFF; }
+.card-elevated { box-shadow: 0 1px 2px rgba(27,32,41,0.04), 0 14px 34px -18px rgba(27,32,41,0.22); }
+:where(button, a, input, select, textarea):focus-visible { outline: 2px solid #1F2937 !important; outline-offset: 2px; }
+.dark-mode :where(button, a, input, select, textarea):focus-visible { outline-color: #E8E6DF !important; }
+input::placeholder, textarea::placeholder { color: #8E9196; }
+.dark-mode input::placeholder, .dark-mode textarea::placeholder { color: #7C8493; }
+
 /* Assistant chat fills the visible screen even when the mobile address bar shows */
-.va-height { height: calc(100vh - 9rem); height: calc(100dvh - 9rem); min-height: 28rem; }
+.va-height { height: calc(100vh - 21.5rem); height: calc(100dvh - 21.5rem); min-height: 24rem; }
+@media (max-width: 1023px) { .va-height { height: calc(100vh - 24rem); height: calc(100dvh - 24rem); } }
 </style>
 
 </head>
@@ -150,6 +159,13 @@ const VOICE_STYLES = [
 ];
 const VOICES = Object.fromEntries(["en", "ur", "ar", "hi", "es", "fr", "de", "zh", "ja", "ko", "pt", "ru", "it", "tr"].map(c => [c, GEMINI_VOICES]));
 
+// Ready-made examples shown in the Text to Speech side panel.
+const TTS_SAMPLES = [
+  { emoji: '📰', label: 'News anchor', text: 'Good evening. In tonight\'s headlines, scientists have unveiled a new battery that charges in under five minutes, and cities around the world are rethinking how we move through them.' },
+  { emoji: '📖', label: 'Storyteller', text: 'Once upon a time, in a village tucked between two quiet hills, there lived a girl who could understand what the wind was trying to say. Every evening she sat by the old oak tree and listened.' },
+  { emoji: '💪', label: 'Motivation', text: 'You do not need to be perfect to begin. Start where you are, use what you have, and keep going one small step at a time. Progress is built in the quiet moments when nobody is watching.' },
+];
+
 const ACCENTS = [
   { code: 'en-us', name: 'English (US)', language: 'en' }, { code: 'en-uk', name: 'English (UK)', language: 'en' },
   { code: 'en-au', name: 'English (Australian)', language: 'en' }, { code: 'en-in', name: 'English (Indian)', language: 'en' },
@@ -204,6 +220,8 @@ const Icons = {
   Headphones: ({s=20,c}) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={c}><path d="M3 14v3a2 2 0 0 0 2 2h2v-5H3z"/><path d="M17 14v5h2a2 2 0 0 0 2-2v-3h-4z"/><path d="M21 12c0-4.97-4.03-9-9-9s-9 4.03-9 9"/></svg>,
   Waveform: ({s=20,c}) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={c}><path d="M2 10v4"/><path d="M6 6v12"/><path d="M10 3v18"/><path d="M14 8v8"/><path d="M18 5v14"/><path d="M22 10v4"/></svg>,
   Loader: ({s=20,c}) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={`animate-spin ${c}`}><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>,
+  Sun: ({s=20,c}) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={c}><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>,
+  Moon: ({s=20,c}) => <svg width={s} height={s} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" className={c}><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>,
 };
 
 // ============================================
@@ -224,6 +242,20 @@ const Toast = ({ message, type, onClose }) => {
 };
 
 // ============================================
+// PAGE HEADER (shared title block)
+// ============================================
+const PageHeader = ({ eyebrow, title, subtitle, children }) => (
+  <div className="mb-7 flex flex-wrap items-end justify-between gap-4">
+    <div className="min-w-0">
+      {eyebrow && <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-charcoalLight mb-2">{eyebrow}</p>}
+      <h1 className="text-[26px] sm:text-[30px] font-display font-bold text-charcoal leading-tight">{title}</h1>
+      {subtitle && <p className="text-charcoalLight text-sm mt-1.5 leading-relaxed">{subtitle}</p>}
+    </div>
+    {children}
+  </div>
+);
+
+// ============================================
 // SEARCHABLE DROPDOWN
 // ============================================
 const SearchableDropdown = ({ options, value, onChange, placeholder, label, icon: Icon }) => {
@@ -239,14 +271,14 @@ const SearchableDropdown = ({ options, value, onChange, placeholder, label, icon
   }, []);
   return (
     <div ref={dropdownRef} className="relative">
-      {label && <label className="block text-[13px] font-semibold text-charcoal mb-1.5 tracking-wide">{label}</label>}
-      <button type="button" onClick={() => setIsOpen(!isOpen)} className={`w-full px-4 py-3 bg-warmWhite border-2 rounded-xl flex items-center gap-2.5 cursor-pointer text-sm text-charcoal transition-all text-left ${isOpen ? 'border-teal' : 'border-sandDark hover:border-lavender'}`}>
+      {label && <label className="block text-[13px] font-semibold text-charcoal mb-1.5">{label}</label>}
+      <button type="button" onClick={() => setIsOpen(!isOpen)} className={`w-full min-h-[48px] px-3.5 py-2.5 bg-warmWhite border-2 rounded-xl flex items-center gap-2.5 cursor-pointer text-sm text-charcoal transition-all text-left ${isOpen ? 'border-teal ring-2 ring-teal/10' : 'border-sandDark hover:border-tealLight'}`}>
         {Icon && <Icon s={18} c="text-teal flex-shrink-0" />}
         <span className="flex-1 truncate">{selected ? `${selected.flag || ''} ${selected.name}` : placeholder}</span>
         <Icons.ChevronRight s={16} c={`text-charcoalLight transition-transform flex-shrink-0 ${isOpen ? 'rotate-90' : ''}`} />
       </button>
       {isOpen && (
-        <div className="absolute top-[calc(100%+4px)] left-0 right-0 bg-warmWhite border border-sandDark rounded-xl shadow-xl z-[100] max-h-[300px] overflow-hidden">
+        <div className="absolute top-[calc(100%+6px)] left-0 right-0 bg-warmWhite border border-sandDark rounded-xl shadow-xl z-[100] max-h-[300px] overflow-hidden animate-fadeIn">
           <div className="p-2.5 border-b border-sandDark">
             <input type="text" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search..." className="w-full px-3 py-2 border border-sandDark rounded-lg text-sm outline-none focus:border-teal" autoFocus />
           </div>
@@ -475,6 +507,7 @@ const TextToSpeech = ({ onSave, onToast, initialText = '' }) => {
   const textRef = useRef(null);
   const emotionRef = useRef(null);
   const downloadRef = useRef(null);
+  const previewRef = useRef(null);
   const [showEmotions, setShowEmotions] = useState(false);
   const activeStyle = VOICE_STYLES.find(v => v.id === style) || VOICE_STYLES[0];
   // Close the Emotions panel when clicking elsewhere or pressing Escape.
@@ -513,6 +546,15 @@ const TextToSpeech = ({ onSave, onToast, initialText = '' }) => {
     if (val.length <= maxChars) setText(val); 
     else onToast('Character limit reached (5000 max)', 'warning'); 
   };
+
+  const clearText = () => { setText(''); if (textRef.current) textRef.current.focus(); };
+
+  // On smaller screens the preview sits below the composer, so bring it into view.
+  useEffect(() => {
+    if (generatedAudio && previewRef.current && window.innerWidth < 1280) {
+      previewRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [generatedAudio]);
 
   const saveLocalRecording = (blob) => {
     const selectedVoice = voices.find(v => v.id === voice);
@@ -605,87 +647,171 @@ const TextToSpeech = ({ onSave, onToast, initialText = '' }) => {
   };
 
   return (
-    <div className="animate-fadeIn max-w-3xl mx-auto">
-      <div className="mb-6">
-        <h2 className="text-2xl font-display font-bold text-charcoal mb-1">Text to Speech</h2>
-        <p className="text-charcoalLight text-sm">Convert your text into natural-sounding speech</p>
-      </div>
-      <div className="bg-warmWhite border border-sandDark rounded-2xl p-6 mb-6">
-        <div className="mb-4">
-          <label className="block text-[13px] font-semibold text-charcoal mb-1.5">Your Text</label>
-          <textarea ref={textRef} value={text} onChange={handleTextChange} placeholder="Enter your text here..." className="w-full h-48 p-4 border border-sandDark rounded-xl text-sm resize-none outline-none focus:border-teal transition-colors bg-sand/30" />
-          <div className="flex justify-between mt-2 text-xs">
-            <span className={`font-medium ${text.length >= maxChars ? 'text-red-500' : 'text-charcoalLight'}`}>{text.length} / {maxChars} characters</span>
-            {text.length >= maxChars && <span className="text-red-500 font-medium">Limit reached</span>}
+    <div className="animate-fadeIn max-w-6xl mx-auto">
+      <PageHeader
+        eyebrow="Voice"
+        title="Text to Speech"
+        subtitle="Turn your text into natural, expressive speech in dozens of languages."
+      />
+
+      <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_380px] gap-6 items-start">
+        {/* Composer */}
+        <div className="bg-warmWhite border border-sandDark rounded-2xl p-5 sm:p-6 card-elevated">
+          <div className="mb-5">
+            <div className="flex items-center justify-between gap-3 mb-2">
+              <label htmlFor="tts-text" className="text-[13px] font-semibold text-charcoal">Your Text</label>
+              <span className={`text-xs tabular-nums ${text.length >= maxChars ? 'text-red-500 font-semibold' : 'text-charcoalLight'}`}>{text.length.toLocaleString()} / {maxChars.toLocaleString()}</span>
+            </div>
+            <textarea
+              id="tts-text"
+              ref={textRef}
+              value={text}
+              onChange={handleTextChange}
+              onKeyDown={(e) => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') { e.preventDefault(); generateAndSave(); } }}
+              placeholder="Type or paste the text you want to hear..."
+              className="w-full h-56 p-4 border-2 border-sandDark rounded-xl text-sm leading-relaxed resize-none outline-none focus:border-teal transition-colors bg-sand/20"
+            />
+            <div className="flex items-center justify-between gap-3 mt-2">
+              <span className="text-xs text-charcoalLight">
+                Tip: press <kbd className="px-1.5 py-0.5 rounded bg-sand border border-sandDark text-[11px] font-medium text-charcoal">Ctrl</kbd> + <kbd className="px-1.5 py-0.5 rounded bg-sand border border-sandDark text-[11px] font-medium text-charcoal">Enter</kbd> to generate
+              </span>
+              {text.length > 0 && (
+                <button type="button" onClick={clearText} className="text-xs font-medium text-charcoalLight hover:text-charcoal transition-colors flex-shrink-0">Clear text</button>
+              )}
+            </div>
           </div>
-        </div>
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
-          <SearchableDropdown options={LANGUAGES} value={language} onChange={setLanguage} placeholder="Select language" label="Language" icon={Icons.Globe} />
-          <SearchableDropdown options={voices.map(v => ({ ...v, code: v.id }))} value={voice} onChange={setVoice} placeholder="Select voice" label="Voice" icon={Icons.Volume2} />
-        </div>
-        <div className="mb-5 relative" ref={emotionRef}>
-          <button onClick={() => setShowEmotions(o => !o)} aria-expanded={showEmotions} className={`inline-flex items-center gap-2 pl-4 pr-3 py-2.5 rounded-xl border-2 text-sm font-medium transition-colors ${showEmotions ? 'border-teal text-teal bg-teal/5' : 'border-sandDark text-charcoal hover:bg-sand'}`}>
-            {activeStyle.id !== 'normal' && !customStyle && <span className="text-base leading-none">{activeStyle.emoji}</span>}
-            Emotions
-            <Icons.ChevronLeft s={16} c={`transition-transform -rotate-90 ${showEmotions ? 'rotate-90' : ''}`} />
-          </button>
-          {showEmotions && (
-            <div className="absolute left-0 right-0 sm:right-auto sm:w-[34rem] top-full mt-2 z-30 bg-warmWhite border border-sandDark rounded-2xl shadow-xl p-4 animate-fadeIn">
-              <div className="text-[11px] font-semibold text-charcoalLight uppercase tracking-wider mb-2">Mood</div>
-              <div className="grid grid-cols-4 gap-2 mb-4">
-                {VOICE_STYLES.map(st => {
-                  const on = style === st.id && !customStyle;
-                  return (
-                    <button key={st.id} onClick={() => { setStyle(st.id); setCustomStyle(''); setShowEmotions(false); }} className={`flex flex-col items-center gap-1 py-2.5 px-1 rounded-xl border-2 text-xs font-medium transition-all ${on ? 'bg-teal text-white border-teal shadow-sm' : 'border-transparent bg-sand/60 text-charcoal hover:border-teal/40 hover:bg-sand'}`}>
-                      <span className="text-xl leading-none">{st.emoji}</span>
-                      <span className="truncate max-w-full">{st.label}</span>
-                    </button>
-                  );
-                })}
-              </div>
-              <div className="text-[11px] font-semibold text-charcoalLight uppercase tracking-wider mb-2">Your own style</div>
-              <input value={customStyle} onChange={(e) => setCustomStyle(e.target.value.slice(0, 120))} placeholder="e.g. a grumpy pirate telling a secret" className="w-full px-3 py-2 mb-4 border border-sandDark rounded-xl text-sm outline-none focus:border-teal bg-warmWhite" />
-              <div className="text-[11px] font-semibold text-charcoalLight uppercase tracking-wider mb-2">Sound effects <span className="normal-case font-normal tracking-normal">(added where your cursor is)</span></div>
-              <div className="flex flex-wrap gap-2">
-                {[['😂', 'Laugh', '<laugh>'], ['😮\u200d💨', 'Sigh', '<sigh>'], ['⏸', 'Short pause', '<short pause>'], ['⏸', 'Long pause', '<long pause>']].map(([emoji, label, tag]) => (
-                  <button key={tag} onClick={() => insertTag(tag)} className="px-3 py-1.5 rounded-lg text-xs font-medium bg-sand/60 text-charcoal hover:bg-sand border-2 border-transparent hover:border-teal/40 transition-all">{emoji} {label}</button>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 mb-5">
+            <SearchableDropdown options={LANGUAGES} value={language} onChange={setLanguage} placeholder="Select language" label="Language" icon={Icons.Globe} />
+            <SearchableDropdown options={voices.map(v => ({ ...v, code: v.id }))} value={voice} onChange={setVoice} placeholder="Select voice" label="Voice" icon={Icons.Volume2} />
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 mb-6">
+            <div className="relative" ref={emotionRef}>
+              <label className="block text-[13px] font-semibold text-charcoal mb-1.5">Emotion</label>
+              <button
+                type="button"
+                onClick={() => setShowEmotions(o => !o)}
+                aria-expanded={showEmotions}
+                className={`w-full min-h-[48px] flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border-2 text-sm font-medium transition-colors ${showEmotions ? 'border-teal ring-2 ring-teal/10 text-charcoal' : 'border-sandDark text-charcoal hover:border-tealLight'}`}
+              >
+                <span className="flex items-center gap-2 truncate">
+                  <span className="text-base leading-none">{activeStyle.emoji}</span>
+                  <span className="truncate">{customStyle ? `Custom: ${customStyle}` : activeStyle.label}</span>
+                </span>
+                <Icons.ChevronLeft s={16} c={`text-charcoalLight flex-shrink-0 transition-transform -rotate-90 ${showEmotions ? 'rotate-90' : ''}`} />
+              </button>
+              {showEmotions && (
+                <div className="absolute left-0 top-[calc(100%+6px)] w-[min(34rem,calc(100vw-2rem))] z-30 bg-warmWhite border border-sandDark rounded-2xl shadow-xl p-4 animate-fadeIn">
+                  <div className="text-[11px] font-semibold text-charcoalLight uppercase tracking-wider mb-2">Mood</div>
+                  <div className="grid grid-cols-4 gap-2 mb-4">
+                    {VOICE_STYLES.map(st => {
+                      const on = style === st.id && !customStyle;
+                      return (
+                        <button key={st.id} type="button" onClick={() => { setStyle(st.id); setCustomStyle(''); setShowEmotions(false); }} className={`flex flex-col items-center gap-1 py-2.5 px-1 rounded-xl border-2 text-xs font-medium transition-all ${on ? 'bg-teal text-white border-teal shadow-sm' : 'border-transparent bg-sand/60 text-charcoal hover:border-teal/40 hover:bg-sand'}`}>
+                          <span className="text-xl leading-none">{st.emoji}</span>
+                          <span className="truncate max-w-full">{st.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="text-[11px] font-semibold text-charcoalLight uppercase tracking-wider mb-2">Your own style</div>
+                  <input value={customStyle} onChange={(e) => setCustomStyle(e.target.value.slice(0, 120))} placeholder="e.g. a grumpy pirate telling a secret" className="w-full min-h-[44px] px-3 py-2 mb-4 border border-sandDark rounded-xl text-sm outline-none focus:border-teal bg-warmWhite" />
+                  <div className="text-[11px] font-semibold text-charcoalLight uppercase tracking-wider mb-2">Sound effects <span className="normal-case font-normal tracking-normal">(added where your cursor is)</span></div>
+                  <div className="flex flex-wrap gap-2">
+                    {[['😂', 'Laugh', '<laugh>'], ['😮\u200d💨', 'Sigh', '<sigh>'], ['⏸', 'Short pause', '<short pause>'], ['⏸', 'Long pause', '<long pause>']].map(([emoji, label, tag]) => (
+                      <button key={tag} type="button" onClick={() => insertTag(tag)} className="px-3 py-1.5 rounded-lg text-xs font-medium bg-sand/60 text-charcoal hover:bg-sand border-2 border-transparent hover:border-teal/40 transition-all">{emoji} {label}</button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-[13px] font-semibold text-charcoal mb-1.5">Speed</label>
+              <div className="grid grid-cols-3 gap-1 p-1 min-h-[48px] rounded-xl border-2 border-sandDark bg-sand/20">
+                {[['slow', 'Slow'], ['normal', 'Normal'], ['fast', 'Fast']].map(([val, label]) => (
+                  <button key={val} type="button" onClick={() => setSpeed(val)} className={`rounded-lg px-2 py-2 text-sm font-medium transition-colors ${speed === val ? 'bg-teal text-white shadow-sm' : 'text-charcoal hover:bg-sand'}`}>{label}</button>
                 ))}
               </div>
             </div>
-          )}
-        </div>
-        <div className="mb-6">
-          <label className="block text-[13px] font-semibold text-charcoal mb-1.5">Speed</label>
-          <div className="inline-flex border border-sandDark rounded-xl overflow-hidden">
-            {[['slow', 'Slow'], ['normal', 'Normal'], ['fast', 'Fast']].map(([val, label]) => (
-              <button key={val} onClick={() => setSpeed(val)} className={`px-4 py-2 text-sm font-medium transition-colors ${speed === val ? 'bg-teal text-white' : 'text-charcoal hover:bg-sand'}`}>{label}</button>
-            ))}
+          </div>
+
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-5 border-t border-sandDark">
+            <p className="text-xs text-charcoalLight order-2 sm:order-1">The generated audio is saved to My Recordings automatically.</p>
+            <button
+              type="button"
+              onClick={generateAndSave}
+              disabled={isGenerating || !text.trim()}
+              className="order-1 sm:order-2 w-full sm:w-auto min-h-[48px] flex items-center justify-center gap-2 px-7 py-3 bg-teal hover:bg-tealDark text-white rounded-xl font-semibold text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
+            >
+              {isGenerating ? <><Icons.Loader s={18} /> Generating...</> : <><Icons.Sparkles s={18} /> Generate &amp; Save</>}
+            </button>
           </div>
         </div>
-        <div className="flex flex-wrap gap-3">
-          <button onClick={generateAndSave} disabled={isGenerating} className="flex items-center gap-2 px-6 py-3 bg-teal hover:bg-tealDark text-white rounded-xl font-medium text-sm transition-colors disabled:opacity-50">
-            {isGenerating ? <><Icons.Loader s={18} /> Generating...</> : <><Icons.Sparkles s={18} /> Generate & Save</>}
-          </button>
-        </div>
-      </div>
-      {generatedAudio && (
-        <div className="bg-warmWhite border border-sandDark rounded-2xl p-6 animate-fadeIn">
-          <h3 className="text-sm font-semibold text-charcoal mb-3">Your voice</h3>
-          <AudioPlayer audioUrl={generatedAudio} text={text} language={language} />
-          <div className="mt-4 relative inline-block" ref={downloadRef}>
-            <button onClick={() => setShowDownloadMenu(o => !o)} disabled={isConverting} className="flex items-center gap-2 px-4 py-2.5 border-2 border-teal text-teal hover:bg-teal hover:text-white rounded-xl text-sm font-medium transition-colors disabled:opacity-50">
-              {isConverting ? <><Icons.Loader s={16} /> Converting...</> : <><Icons.Download s={16} /> Download</>}
-            </button>
-            {showDownloadMenu && (
-              <div className="absolute left-0 top-full mt-2 z-20 bg-warmWhite border border-sandDark rounded-xl shadow-lg overflow-hidden min-w-[160px]">
-                {[['mp3', 'MP3 (audio)'], ['wav', 'WAV (lossless)'], ['ogg', 'OGG'], ['m4a', 'M4A (AAC)'], ['mp4', 'MP4 (video)']].map(([fmt, label]) => (
-                  <button key={fmt} onClick={() => downloadAs(fmt)} className="block w-full text-left px-4 py-2.5 text-sm text-charcoal hover:bg-sand transition-colors">{label}</button>
-                ))}
+
+        {/* Right panel */}
+        <div ref={previewRef} className="xl:sticky xl:top-6 space-y-5 scroll-mt-6">
+          <div className="bg-warmWhite border border-sandDark rounded-2xl p-5 card-elevated">
+            <div className="flex items-center justify-between mb-4">
+              <h3 className="text-sm font-semibold text-charcoal">Preview</h3>
+              {generatedAudio && !isGenerating && <span className="text-[11px] font-semibold text-teal bg-teal/10 px-2.5 py-1 rounded-full">Ready</span>}
+            </div>
+            {isGenerating ? (
+              <div className="flex flex-col items-center justify-center text-center py-10 rounded-xl bg-sand/20 border border-dashed border-sandDark">
+                <Icons.Loader s={28} c="text-teal mb-3" />
+                <p className="text-sm font-medium text-charcoal">Generating your voice...</p>
+                <p className="text-xs text-charcoalLight mt-1">This usually takes a few seconds.</p>
+              </div>
+            ) : generatedAudio ? (
+              <>
+                <AudioPlayer audioUrl={generatedAudio} text={text} language={language} />
+                <div className="mt-4 relative" ref={downloadRef}>
+                  <button
+                    type="button"
+                    onClick={() => setShowDownloadMenu(o => !o)}
+                    disabled={isConverting}
+                    className="w-full min-h-[48px] flex items-center justify-center gap-2 px-4 py-2.5 border-2 border-teal text-teal hover:bg-teal hover:text-white rounded-xl text-sm font-semibold transition-colors disabled:opacity-50"
+                  >
+                    {isConverting ? <><Icons.Loader s={16} /> Converting...</> : <><Icons.Download s={16} /> Download</>}
+                  </button>
+                  {showDownloadMenu && (
+                    <div className="absolute left-0 right-0 bottom-full mb-2 z-20 bg-warmWhite border border-sandDark rounded-xl shadow-lg overflow-hidden animate-fadeIn">
+                      {[['mp3', 'MP3 (audio)'], ['wav', 'WAV (lossless)'], ['ogg', 'OGG'], ['m4a', 'M4A (AAC)'], ['mp4', 'MP4 (video)']].map(([fmt, label]) => (
+                        <button key={fmt} type="button" onClick={() => downloadAs(fmt)} className="block w-full text-left px-4 py-2.5 text-sm text-charcoal hover:bg-sand transition-colors">{label}</button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </>
+            ) : (
+              <div className="flex flex-col items-center justify-center text-center py-8 px-4 rounded-xl bg-sand/20 border border-dashed border-sandDark">
+                <div className="w-12 h-12 rounded-full bg-teal/10 flex items-center justify-center mb-3"><Icons.Volume2 s={22} c="text-teal" /></div>
+                <p className="text-sm font-medium text-charcoal mb-1">Your voice will appear here</p>
+                <p className="text-xs text-charcoalLight leading-relaxed">Write some text and press Generate to preview and download the audio.</p>
               </div>
             )}
           </div>
+
+          <div className="bg-warmWhite border border-sandDark rounded-2xl p-5">
+            <h3 className="text-sm font-semibold text-charcoal mb-1">Try a sample</h3>
+            <p className="text-xs text-charcoalLight mb-3">Click an example to load it into the editor.</p>
+            <div className="space-y-2">
+              {TTS_SAMPLES.map((s, i) => (
+                <button
+                  key={i}
+                  type="button"
+                  onClick={() => { setText(s.text.slice(0, maxChars)); if (textRef.current) textRef.current.focus(); }}
+                  className="w-full text-left px-3.5 py-3 rounded-xl border border-sandDark hover:border-teal hover:bg-sand/40 transition-colors"
+                >
+                  <div className="flex items-center gap-2 mb-0.5"><span>{s.emoji}</span><span className="text-[13px] font-semibold text-charcoal">{s.label}</span></div>
+                  <p className="text-xs text-charcoalLight line-clamp-2">{s.text}</p>
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
-      )}
+      </div>
     </div>
   );
 };
@@ -920,7 +1046,7 @@ const ScanText = ({ onToast, onSendToTTS }) => {
   const reset = () => { setImage(null); setText(''); setStatus('idle'); setProgress(0); };
 
   return (
-    <div className="animate-fadeIn max-w-3xl mx-auto">
+    <div className="animate-fadeIn max-w-4xl mx-auto">
       <CameraCapture
         open={cameraOpen}
         title="Scan text"
@@ -930,10 +1056,11 @@ const ScanText = ({ onToast, onSendToTTS }) => {
         onError={(msg) => onToast(msg, 'error')}
         onCapture={(canvas) => { setCameraOpen(false); runOCR(canvas.toDataURL('image/png')); }}
       />
-      <div className="mb-6">
-        <h2 className="text-2xl font-display font-bold text-charcoal mb-1">Scan Text</h2>
-        <p className="text-charcoalLight text-sm">Take a photo, paste a screenshot or upload an image, and get the text back</p>
-      </div>
+      <PageHeader
+        eyebrow="Images"
+        title="Scan Text"
+        subtitle="Take a photo, paste a screenshot or upload an image, and get the text back."
+      />
 
       <div className="bg-warmWhite border border-sandDark rounded-2xl p-6 mb-6">
         <div className="mb-4 max-w-xs">
@@ -1298,11 +1425,12 @@ const SpeechToText = ({ onToast, onSendToTTS }) => {
   );
 
   return (
-    <div className="animate-fadeIn max-w-3xl mx-auto">
-      <div className="mb-6">
-        <h2 className="text-2xl font-display font-bold text-charcoal mb-1">Speech to Text</h2>
-        <p className="text-charcoalLight text-sm">Turn any recording or video into text, with speaker labels. Urdu, English and mixed speech work.</p>
-      </div>
+    <div className="animate-fadeIn max-w-4xl mx-auto">
+      <PageHeader
+        eyebrow="Voice"
+        title="Speech to Text"
+        subtitle="Turn any recording or video into text, with speaker labels. Urdu, English and mixed speech work."
+      />
 
       <div className="bg-warmWhite border border-sandDark rounded-2xl p-6 mb-6">
         <div className="flex flex-wrap gap-3 mb-4">
@@ -1778,17 +1906,17 @@ const VoiceAssistant = ({ onToast }) => {
   const clearChat = () => { stopSpeaking(); setMessages([]); setInput(''); };
 
   return (
-    <div className="animate-fadeIn max-w-3xl mx-auto flex flex-col va-height">
-      <div className="mb-4 flex items-start justify-between gap-3 flex-wrap">
-        <div>
-          <h2 className="text-2xl font-display font-bold text-charcoal mb-1">Voice Assistant</h2>
-          <p className="text-charcoalLight text-sm">Talk or type. Your words and the replies appear below.</p>
-        </div>
+    <div className="animate-fadeIn max-w-4xl mx-auto flex flex-col va-height">
+      <PageHeader
+        eyebrow="Voice"
+        title="Voice Assistant"
+        subtitle="Talk or type. Your words and the replies appear below."
+      >
         <div className="flex items-end gap-2 flex-wrap">
-          <div className="w-44"><SearchableDropdown options={LANGUAGES} value={language} onChange={setLanguage} placeholder="Language" label="I speak" icon={Icons.Globe} /></div>
-          <div className="w-44"><SearchableDropdown options={GEMINI_VOICES.map(v => ({ ...v, code: v.id }))} value={voice} onChange={setVoice} placeholder="Voice" label="Reply voice" icon={Icons.Volume2} /></div>
+          <div className="w-40"><SearchableDropdown options={LANGUAGES} value={language} onChange={setLanguage} placeholder="Language" label="I speak" icon={Icons.Globe} /></div>
+          <div className="w-40"><SearchableDropdown options={GEMINI_VOICES.map(v => ({ ...v, code: v.id }))} value={voice} onChange={setVoice} placeholder="Voice" label="Reply voice" icon={Icons.Volume2} /></div>
         </div>
-      </div>
+      </PageHeader>
 
       <div className="flex-1 min-h-0 bg-warmWhite border border-sandDark rounded-2xl p-4 overflow-y-auto mb-3 space-y-3">
         {messages.length === 0 && !isLoading && (
@@ -2279,10 +2407,11 @@ const RecordingStudio = ({ onToast, onSave }) => {
 
   return (
     <div className="animate-fadeIn max-w-4xl mx-auto">
-      <div className="mb-6">
-        <h2 className="text-2xl font-display font-bold text-charcoal mb-1">Recording Studio</h2>
-        <p className="text-charcoalLight text-sm">Record, edit and mix tracks. Everything is saved in your browser automatically.</p>
-      </div>
+      <PageHeader
+        eyebrow="Voice"
+        title="Recording Studio"
+        subtitle="Record, edit and mix tracks. Everything is saved in your browser automatically."
+      />
 
       {/* Recorder */}
       <div className="bg-warmWhite border border-sandDark rounded-2xl p-5 mb-5">
@@ -2465,10 +2594,11 @@ const MyRecordings = ({ recordings, onDelete, onRename, onToast }) => {
 
   return (
     <div className="animate-fadeIn max-w-4xl mx-auto">
-      <div className="mb-6">
-        <h2 className="text-2xl font-display font-bold text-charcoal mb-1">My Recordings</h2>
-        <p className="text-charcoalLight text-sm">{recordings.length} {recordings.length === 1 ? 'recording' : 'recordings'} saved</p>
-      </div>
+      <PageHeader
+        eyebrow="More"
+        title="My Recordings"
+        subtitle={`${recordings.length} ${recordings.length === 1 ? 'recording' : 'recordings'} saved`}
+      />
       <div className="flex flex-col sm:flex-row gap-3 mb-6">
         <div className="relative flex-1">
           <Icons.Search s={18} c="absolute left-3.5 top-1/2 -translate-y-1/2 text-charcoalLight" />
@@ -2543,11 +2673,12 @@ const Settings = ({ onToast, theme, setTheme }) => {
     onToast('Settings saved successfully', 'success');
   };
   return (
-    <div className="animate-fadeIn max-w-2xl mx-auto">
-      <div className="mb-6">
-        <h2 className="text-2xl font-display font-bold text-charcoal mb-1">Settings</h2>
-        <p className="text-charcoalLight text-sm">Customize your Vozlens experience</p>
-      </div>
+    <div className="animate-fadeIn max-w-3xl mx-auto">
+      <PageHeader
+        eyebrow="More"
+        title="Settings"
+        subtitle="Customize your Vozlens experience."
+      />
       <div className="bg-warmWhite border border-sandDark rounded-2xl p-6 space-y-6">
         <div>
           <h3 className="text-sm font-semibold text-charcoal mb-3">Appearance</h3>
@@ -2711,14 +2842,28 @@ const App = () => {
     { id: 'settings', label: 'Settings', icon: Icons.Settings },
   ];
 
+  const TAB_META = {
+    tts: { group: 'Voice', title: 'Text to Speech' },
+    stt: { group: 'Voice', title: 'Speech to Text' },
+    sound: { group: 'Voice', title: 'Identify Sound' },
+    assistant: { group: 'Voice', title: 'Voice Assistant' },
+    studio: { group: 'Voice', title: 'Recording Studio' },
+    scan: { group: 'Images', title: 'Scan Text' },
+    prescription: { group: 'Images', title: 'Prescription Reader' },
+    picture: { group: 'Images', title: 'Identify Picture' },
+    recordings: { group: 'More', title: 'My Recordings' },
+    settings: { group: 'More', title: 'Settings' },
+  };
+  const currentPage = TAB_META[activeTab] || TAB_META.tts;
+
   const renderContent = () => {
     switch (activeTab) {
       case 'assistant': return <VoiceAssistant onToast={showToast} />;
       case 'studio': return <RecordingStudio onToast={showToast} onSave={addRecording} />;
       case 'stt': return <SpeechToText onToast={showToast} onSendToTTS={(t) => { setTtsDraft(t); setActiveTab('tts'); }} />;
-      case 'sound': return <div key="sound" className="max-w-3xl mx-auto"><h2 className="text-2xl font-display font-bold text-charcoal mb-1">Identify Sound</h2><p className="text-charcoalLight text-sm mb-6">Find out who or what is making a sound</p><SoundIdentify onToast={showToast} /></div>;
-      case 'picture': return <div key="picture" className="max-w-3xl mx-auto"><h2 className="text-2xl font-display font-bold text-charcoal mb-1">Identify Picture</h2><p className="text-charcoalLight text-sm mb-6">Find out what a photo shows</p><PictureIdentify onToast={showToast} /></div>;
-      case 'prescription': return <div key="prescription" className="max-w-3xl mx-auto"><h2 className="text-2xl font-display font-bold text-charcoal mb-1">Prescription Reader</h2><p className="text-charcoalLight text-sm mb-6">Turn a prescription photo into a checked medicine schedule</p><PrescriptionReader onToast={showToast} /></div>;
+      case 'sound': return <div key="sound" className="animate-fadeIn max-w-4xl mx-auto"><PageHeader eyebrow="Voice" title="Identify Sound" subtitle="Find out who or what is making a sound." /><SoundIdentify onToast={showToast} /></div>;
+      case 'picture': return <div key="picture" className="animate-fadeIn max-w-4xl mx-auto"><PageHeader eyebrow="Images" title="Identify Picture" subtitle="Find out what a photo shows." /><PictureIdentify onToast={showToast} /></div>;
+      case 'prescription': return <div key="prescription" className="animate-fadeIn max-w-4xl mx-auto"><PageHeader eyebrow="Images" title="Prescription Reader" subtitle="Turn a prescription photo into a checked medicine schedule." /><PrescriptionReader onToast={showToast} /></div>;
       case 'scan': return <ScanText onToast={showToast} onSendToTTS={(t) => { setTtsDraft(t); setActiveTab('tts'); }} />;
       case 'tts': return <TextToSpeech key={ttsDraft} initialText={ttsDraft} onSave={addRecording} onToast={showToast} />;
       
@@ -2762,6 +2907,8 @@ const App = () => {
               <button
                 key={item.id}
                 onClick={() => { setActiveTab(item.id); setMobileSidebarOpen(false); }}
+                aria-current={isActive ? 'page' : undefined}
+                title={!sidebarOpen ? item.label : undefined}
                 className={`w-full flex items-center gap-3 px-3 py-3 rounded-xl text-sm font-medium transition-all ${isActive ? 'bg-teal text-white shadow-md' : 'text-charcoalLight hover:bg-sand hover:text-charcoal'}`}
               >
                 <item.icon s={20} />
@@ -2798,29 +2945,34 @@ const App = () => {
       <main className="flex-1 flex flex-col min-w-0 relative z-10">
         {/* Top bar */}
         <header className="h-16 bg-warmWhite/80 backdrop-blur-md border-b border-sandDark flex items-center justify-between px-4 lg:px-6 flex-shrink-0">
-          <div className="flex items-center gap-3">
-            <button onClick={() => setMobileSidebarOpen(true)} className="lg:hidden p-2 hover:bg-sand rounded-lg transition-colors">
+          <div className="flex items-center gap-3 min-w-0">
+            <button onClick={() => setMobileSidebarOpen(true)} aria-label="Open menu" className="lg:hidden p-2 hover:bg-sand rounded-lg transition-colors">
               <Icons.Menu s={20} />
             </button>
-            <div className="flex items-center gap-2">
-              <div className="w-8 h-8 rounded-lg bg-teal flex items-center justify-center">
-                <Icons.Waveform s={16} c="text-white" />
-              </div>
-              <span className="font-display font-bold text-charcoal text-lg">Vozlens</span>
-            </div>
+            <nav className="flex items-center gap-2 min-w-0 text-sm" aria-label="Breadcrumb">
+              <span className="text-charcoalLight hidden sm:inline">{currentPage.group}</span>
+              <Icons.ChevronRight s={14} c="text-charcoalLight hidden sm:inline flex-shrink-0" />
+              <span className="font-semibold text-charcoal truncate">{currentPage.title}</span>
+            </nav>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2 sm:gap-3 flex-shrink-0">
             {!backendOnline && (
               <span className="text-xs text-red-500 bg-red-50 px-3 py-1 rounded-full">Offline Mode</span>
             )}
-            <button className="w-9 h-9 rounded-full bg-sand hover:bg-sandDark flex items-center justify-center transition-colors">
-              <Icons.User s={18} />
+            <button
+              type="button"
+              onClick={() => setTheme(theme === 'dark' ? 'light' : 'dark')}
+              title={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              aria-label={theme === 'dark' ? 'Switch to light mode' : 'Switch to dark mode'}
+              className="w-9 h-9 rounded-xl border border-sandDark bg-warmWhite hover:bg-sand flex items-center justify-center text-charcoal transition-colors"
+            >
+              {theme === 'dark' ? <Icons.Sun s={18} /> : <Icons.Moon s={18} />}
             </button>
           </div>
         </header>
 
         {/* Content area */}
-        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 pb-28 lg:p-8">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 pb-16 lg:p-8">
           {renderContent()}
         </div>
       </main>

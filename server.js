@@ -747,13 +747,18 @@ app.post('/api/llm/chat', async (req, res) => {
 
   try {
     if (process.env.GEMINI_API_KEY) {
-      const data = await geminiFetch(`${GEMINI_BASE}/models/${GEMINI_CHAT_MODEL}:generateContent`, {
-        systemInstruction: { parts: [{ text: ASSISTANT_PROMPT }] },
-        contents: turns.map(t => ({ role: t.role === 'assistant' ? 'model' : 'user', parts: [{ text: t.text }] })),
-        generationConfig: { maxOutputTokens: 600 }
-      });
-      const answer = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
-      if (answer) return res.json({ answer, success: true });
+      try {
+        const data = await geminiFetch(`${GEMINI_BASE}/models/${GEMINI_CHAT_MODEL}:generateContent`, {
+          systemInstruction: { parts: [{ text: ASSISTANT_PROMPT }] },
+          contents: turns.map(t => ({ role: t.role === 'assistant' ? 'model' : 'user', parts: [{ text: t.text }] })),
+          generationConfig: { maxOutputTokens: 600 }
+        });
+        const answer = data?.candidates?.[0]?.content?.parts?.map(p => p.text || '').join('').trim();
+        if (answer) return res.json({ answer, success: true });
+      } catch (error) {
+        // Quota or network trouble: fall through to OpenAI or the simple fallback answers.
+        console.error('Gemini chat error:', error.message);
+      }
     }
 
     // If OpenAI is available and we have a real API key, use it

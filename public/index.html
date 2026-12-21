@@ -459,7 +459,12 @@ const AudioPlayer = ({ audioUrl, text, language, onEnded, compact }) => {
 // ============================================
 const TextToSpeech = ({ onSave, onToast, initialText = '' }) => {
   const [text, setText] = useState(initialText.slice(0, 5000));
-  const [language, setLanguage] = useState('en');
+  const [language, setLanguage] = useState(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('vozlens-settings') || '{}');
+      return LANGUAGES.some(l => l.code === saved.defaultLang) ? saved.defaultLang : 'en';
+    } catch (e) { return 'en'; }
+  });
   const [voice, setVoice] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatedAudio, setGeneratedAudio] = useState(null);
@@ -469,6 +474,7 @@ const TextToSpeech = ({ onSave, onToast, initialText = '' }) => {
   const [customStyle, setCustomStyle] = useState('');
   const textRef = useRef(null);
   const emotionRef = useRef(null);
+  const downloadRef = useRef(null);
   const [showEmotions, setShowEmotions] = useState(false);
   const activeStyle = VOICE_STYLES.find(v => v.id === style) || VOICE_STYLES[0];
   // Close the Emotions panel when clicking elsewhere or pressing Escape.
@@ -481,6 +487,13 @@ const TextToSpeech = ({ onSave, onToast, initialText = '' }) => {
   }, [showEmotions]);
   const [showDownloadMenu, setShowDownloadMenu] = useState(false);
   const [isConverting, setIsConverting] = useState(false);
+  // Close the download menu when clicking elsewhere.
+  useEffect(() => {
+    if (!showDownloadMenu) return;
+    const onDown = (e) => { if (downloadRef.current && !downloadRef.current.contains(e.target)) setShowDownloadMenu(false); };
+    document.addEventListener('mousedown', onDown);
+    return () => document.removeEventListener('mousedown', onDown);
+  }, [showDownloadMenu]);
   const maxChars = 5000;
   const voices = VOICES[language] || [];
 
@@ -659,7 +672,7 @@ const TextToSpeech = ({ onSave, onToast, initialText = '' }) => {
         <div className="bg-warmWhite border border-sandDark rounded-2xl p-6 animate-fadeIn">
           <h3 className="text-sm font-semibold text-charcoal mb-3">Your voice</h3>
           <AudioPlayer audioUrl={generatedAudio} text={text} language={language} />
-          <div className="mt-4 relative inline-block">
+          <div className="mt-4 relative inline-block" ref={downloadRef}>
             <button onClick={() => setShowDownloadMenu(o => !o)} disabled={isConverting} className="flex items-center gap-2 px-4 py-2.5 border-2 border-teal text-teal hover:bg-teal hover:text-white rounded-xl text-sm font-medium transition-colors disabled:opacity-50">
               {isConverting ? <><Icons.Loader s={16} /> Converting...</> : <><Icons.Download s={16} /> Download</>}
             </button>
@@ -781,7 +794,7 @@ const CameraCapture = ({ open, title, hint, captureLabel, onClose, onCapture, on
       </div>
 
       <div className="relative flex-1 overflow-hidden bg-black">
-        <video ref={videoRef} autoPlay playsInline muted onLoadedMetadata={() => setReady(true)} className="absolute inset-0 w-full h-full object-cover" />
+        <video ref={videoRef} autoPlay playsInline muted onLoadedMetadata={() => setReady(true)} onCanPlay={() => setReady(true)} className="absolute inset-0 w-full h-full object-cover" />
         {!ready && (
           <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-white">
             <Icons.Loader s={30} c="text-white" />
@@ -1010,6 +1023,8 @@ const PrescriptionReader = ({ onToast }) => {
   const [busy, setBusy] = useState(false);
   const [medicines, setMedicines] = useState(null);
   const [clock, setClock] = useState(Object.fromEntries(RX_SLOTS.map(([id, , time]) => [id, time])));
+  const medsRef = useRef(null);
+  const scrollPending = useRef(false);
 
   const openCamera = () => { setImage(null); setMedicines(null); setCameraOpen(true); };
 
@@ -1020,7 +1035,7 @@ const PrescriptionReader = ({ onToast }) => {
     const canvas = document.createElement('canvas');
     canvas.width = Math.round(w * scale); canvas.height = Math.round(h * scale);
     canvas.getContext('2d').drawImage(source, 0, 0, canvas.width, canvas.height);
-    setImage(canvas.toDataURL('image/jpeg', 0.9)); setMedicines(null); setBusy(true);
+    setImage(canvas.toDataURL('image/jpeg', 0.9)); setMedicines(null); setBusy(true); scrollPending.current = true;
     try {
       const blob = await new Promise(r => canvas.toBlob(r, 'image/jpeg', 0.9));
       const res = await fetch(`${API_BASE}/api/prescription/read`, { method: 'POST', headers: { 'Content-Type': 'image/jpeg' }, body: blob });
@@ -1032,6 +1047,14 @@ const PrescriptionReader = ({ onToast }) => {
     } catch (e) { if (id === requestRef.current) onToast(e.message, 'error'); }
     if (id === requestRef.current) setBusy(false);
   };
+
+  // Bring the medicine list into view once the prescription has been read.
+  useEffect(() => {
+    if (!busy && medicines && scrollPending.current) {
+      scrollPending.current = false;
+      medsRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  }, [busy, medicines]);
 
   const loadFile = (file) => {
     if (!file || !file.type.startsWith('image/')) { onToast('Please choose an image file', 'error'); return; }
@@ -1093,7 +1116,7 @@ const PrescriptionReader = ({ onToast }) => {
       </div>
 
       {medicines && (
-        <div className="space-y-4">
+        <div ref={medsRef} className="space-y-4 scroll-mt-4">
           {medicines.map((m, i) => (
             <div key={i} className={`bg-warmWhite border-2 rounded-2xl p-5 ${m.confirmed ? 'border-teal' : 'border-sandDark'}`}>
               {m.written && <p className="text-xs text-charcoalLight mb-2" dir="auto">Read from paper: {m.written}</p>}
@@ -1388,10 +1411,12 @@ const SoundIdentify = ({ onToast }) => {
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
   const fileRef = useRef(null);
+  const resultRef = useRef(null);
   const rec = useRef({});
   const MAX_SECONDS = 30;
 
   useEffect(() => () => { const r = rec.current; clearInterval(r.timer); cancelAnimationFrame(r.raf); r.stream?.getTracks().forEach(t => t.stop()); }, []);
+  useEffect(() => { if (result && resultRef.current) resultRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, [result]);
 
   const analyse = async (blob) => {
     setBusy(true); setResult(null);
@@ -1457,7 +1482,7 @@ const SoundIdentify = ({ onToast }) => {
       </div>
 
       {result && (
-        <div className="bg-warmWhite border border-sandDark rounded-2xl p-6 animate-fadeIn">
+        <div ref={resultRef} className="bg-warmWhite border border-sandDark rounded-2xl p-6 animate-fadeIn scroll-mt-4">
           <p className="text-sm text-charcoal mb-4" dir="auto">{result.summary}</p>
           {result.sounds.length === 0 && <p className="text-sm text-charcoalLight">No clear sound was found. Try again closer to the source.</p>}
           <div className="space-y-3">
@@ -2509,9 +2534,14 @@ const MyRecordings = ({ recordings, onDelete, onRename, onToast }) => {
 // SETTINGS
 // ============================================
 const Settings = ({ onToast, theme, setTheme }) => {
-  const [autoSave, setAutoSave] = useState(true);
-  const [defaultLang, setDefaultLang] = useState('en');
-  const [quality, setQuality] = useState('high');
+  const stored = (() => { try { return JSON.parse(localStorage.getItem('vozlens-settings') || '{}'); } catch (e) { return {}; } })();
+  const [autoSave, setAutoSave] = useState(stored.autoSave !== false);
+  const [defaultLang, setDefaultLang] = useState(stored.defaultLang || 'en');
+  const [quality, setQuality] = useState(stored.quality || 'high');
+  const saveSettings = () => {
+    try { localStorage.setItem('vozlens-settings', JSON.stringify({ autoSave, defaultLang, quality })); } catch (e) { /* storage unavailable */ }
+    onToast('Settings saved successfully', 'success');
+  };
   return (
     <div className="animate-fadeIn max-w-2xl mx-auto">
       <div className="mb-6">
@@ -2555,7 +2585,6 @@ const Settings = ({ onToast, theme, setTheme }) => {
                 <p className="text-xs text-charcoalLight">Language used by default in new sessions</p>
               </div>
               <select value={defaultLang} onChange={(e) => setDefaultLang(e.target.value)} className="px-3 py-2 bg-warmWhite border border-sandDark rounded-lg text-sm outline-none focus:border-teal">
-                <option value="none">None</option>
                 {LANGUAGES.map(l => <option key={l.code} value={l.code}>{l.flag} {l.name}</option>)}
               </select>
             </div>
@@ -2585,7 +2614,7 @@ const Settings = ({ onToast, theme, setTheme }) => {
           </div>
         </div>
         <div className="pt-4 border-t border-sandDark">
-          <button onClick={() => onToast('Settings saved successfully', 'success')} className="flex items-center gap-2 px-6 py-3 bg-teal hover:bg-tealDark text-white rounded-xl font-medium text-sm transition-colors">
+          <button onClick={saveSettings} className="flex items-center gap-2 px-6 py-3 bg-teal hover:bg-tealDark text-white rounded-xl font-medium text-sm transition-colors">
             <Icons.Check s={18} /> Save Settings
           </button>
         </div>

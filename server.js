@@ -597,6 +597,39 @@ app.post('/api/identify/image', express.raw({ type: () => true, limit: '15mb' })
 });
 
 // ============================================
+// SCAN TEXT (photo / screenshot -> plain text)
+// ============================================
+app.post('/api/ocr', express.raw({ type: () => true, limit: '15mb' }), async (req, res) => {
+  if (!requireGemini(req, res)) return;
+  const mime = String(req.headers['content-type'] || '').split(';')[0].trim();
+  if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'Image body is required' });
+  if (!IMAGE_TYPES.has(mime)) return res.status(400).json({ error: 'Please use a JPG, PNG, WebP or GIF image' });
+
+  const lang = String(req.query.lang || '');
+  const langHint = LANG_NAMES[lang] ? ` The main language is ${LANG_NAMES[lang]}.` : '';
+  const prompt = [
+    'Read all the text in this image and return it exactly as written.',
+    langHint,
+    'Keep the reading order and line breaks. Do not describe the image, do not translate, and do not add any word that is not actually written.',
+    'If the image shows objects with labels (for example the keys of a keyboard or buttons on a device), list the readable labels in order.',
+    'Write Urdu, Arabic, Hindi and other languages in their own script. Do not use Roman letters for Urdu script.',
+    'If there is no readable text, return an empty string.'
+  ].join(' ');
+
+  try {
+    const result = await geminiJSON(
+      [{ inlineData: { mimeType: mime, data: req.body.toString('base64') } }, { text: prompt }],
+      { type: 'OBJECT', properties: { text: { type: 'STRING' } }, required: ['text'] },
+      60000
+    );
+    res.json({ success: true, text: typeof result.text === 'string' ? result.text : '' });
+  } catch (error) {
+    console.error('OCR error:', error.message);
+    res.status(geminiErrorStatus(error)).json({ error: error.status === 429 ? 'Quota reached, try again in a minute' : 'Could not read text from this image' });
+  }
+});
+
+// ============================================
 // PRESCRIPTION READER (handwritten prescription photo -> medicine list)
 // The result is a draft only: the user or a pharmacist confirms every medicine.
 // ============================================

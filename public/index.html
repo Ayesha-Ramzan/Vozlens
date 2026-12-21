@@ -69,6 +69,9 @@ tailwind.config = {
 
 /* live speaking word highlight */
 .speaking-word { background: #1F2937; color: white; border-radius: 3px; padding: 0 2px; }
+
+/* Assistant chat fills the visible screen even when the mobile address bar shows */
+.va-height { height: calc(100vh - 9rem); height: calc(100dvh - 9rem); min-height: 28rem; }
 </style>
 
 </head>
@@ -410,9 +413,9 @@ const AudioPlayer = ({ audioUrl, text, language, onEnded, compact }) => {
     if (!progressRef.current) return;
     const rect = progressRef.current.getBoundingClientRect();
     const x = e.clientX - rect.left;
-    const pct = x / rect.width;
-    setProgress(pct * 100);
-    if (audioRef.current && audioUrl) {
+    const pct = Math.max(0, Math.min(1, x / rect.width));
+    if (audioRef.current && audioUrl && isFinite(audioRef.current.duration)) {
+      setProgress(pct * 100);
       audioRef.current.currentTime = pct * audioRef.current.duration;
     }
   };
@@ -498,7 +501,7 @@ const TextToSpeech = ({ onSave, onToast, initialText = '' }) => {
     else onToast('Character limit reached (5000 max)', 'warning'); 
   };
 
-  const saveLocalRecording = (audioUrl) => {
+  const saveLocalRecording = (blob) => {
     const selectedVoice = voices.find(v => v.id === voice);
     const selectedLang = LANGUAGES.find(l => l.code === language);
     onSave({
@@ -510,7 +513,8 @@ const TextToSpeech = ({ onSave, onToast, initialText = '' }) => {
       language: selectedLang?.name || language,
       voice: selectedVoice?.name || 'Default',
       duration: `${Math.floor(text.length / 900)}:${Math.floor((text.length % 900) / 15).toString().padStart(2, '0')}`,
-      audioUrl,
+      audioUrl: URL.createObjectURL(blob),
+      blob,
       thumbnail: 'wave',
     });
   };
@@ -545,7 +549,7 @@ const TextToSpeech = ({ onSave, onToast, initialText = '' }) => {
       const url = URL.createObjectURL(blob);
       setAudioBlob(blob);
       setGeneratedAudio(url);
-      saveLocalRecording(url);
+      saveLocalRecording(blob);
       onToast('Voice generated! Press play or download it.', 'success');
     } catch (err) {
       console.error(err);
@@ -798,6 +802,8 @@ const CameraCapture = ({ open, title, hint, captureLabel, onClose, onCapture, on
 
 const ScanText = ({ onToast, onSendToTTS }) => {
   const fileRef = useRef(null);
+  const ocrRequest = useRef(0);
+  const resultRef = useRef(null);
   const [language, setLanguage] = useState('en');
   const [cameraOpen, setCameraOpen] = useState(false);
   const [image, setImage] = useState(null);
@@ -814,24 +820,63 @@ const ScanText = ({ onToast, onSendToTTS }) => {
     setCameraOpen(true);
   };
 
+  // Bring the extracted text into view once it is ready.
+  useEffect(() => {
+    if (status === 'done' && resultRef.current) resultRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [status]);
+
   const runOCR = async (dataUrl) => {
     setImage(dataUrl);
     setText('');
     setProgress(0);
     setStatus('scanning');
+    const requestId = ++ocrRequest.current;
     try {
+      // 1) Server-side Gemini vision reads photos, screens and handwriting far more reliably.
+      const blob = await (await fetch(dataUrl)).blob();
+      let serverText = null;
+      try {
+        const res = await fetch(`${API_BASE}/api/ocr?lang=${encodeURIComponent(language)}`, {
+          method: 'POST', headers: { 'Content-Type': blob.type || 'image/jpeg' }, body: blob
+        });
+        const data = await res.json().catch(() => ({}));
+        if (res.ok && typeof data.text === 'string') serverText = data.text.trim();
+        else if (res.status === 429) onToast(data.error || 'Quota reached, try again in a minute', 'warning');
+      } catch (e) { /* offline or server unreachable: fall back to Tesseract */ }
+
+      if (requestId !== ocrRequest.current) return;
+      if (serverText !== null) {
+        setText(serverText);
+        setProgress(100);
+        setStatus('done');
+        if (!serverText) onToast('No text found in this image', 'warning');
+        return;
+      }
+
+      // 2) Fallback: Tesseract in the browser (works offline).
       const img = new Image();
       await new Promise((resolve, reject) => { img.onload = resolve; img.onerror = reject; img.src = dataUrl; });
       const canvas = prepareForOCR(img);
-      const result = await window.Tesseract.recognize(canvas, OCR_LANGS[language] || 'eng', {
+      const worker = await window.Tesseract.createWorker(OCR_LANGS[language] || 'eng', 1, {
         logger: m => { if (m.status === 'recognizing text') setProgress(Math.round(m.progress * 100)); }
       });
-      const found = result.data.text.trim();
-      setText(found);
-      setStatus('done');
-      if (!found) onToast('No text found in this image', 'warning');
+      try {
+        let result = await worker.recognize(canvas);
+        // A sparse-text pass usually reads labels, keyboards and signs much better.
+        if ((result.data.confidence || 0) < 75 || result.data.text.trim().length < 4) {
+          await worker.setParameters({ tessedit_pageseg_mode: '11' });
+          const sparse = await worker.recognize(canvas);
+          if ((sparse.data.confidence || 0) > (result.data.confidence || 0)) result = sparse;
+        }
+        const found = (result.data.text || '').trim();
+        if (requestId !== ocrRequest.current) return;
+        setText(found);
+        setStatus('done');
+        if (!found) onToast('No text found in this image', 'warning');
+      } finally { await worker.terminate(); }
     } catch (err) {
       console.error('OCR Error:', err);
+      if (requestId !== ocrRequest.current) return;
       onToast('Could not read this image', 'error');
       setStatus('idle');
     }
@@ -889,7 +934,7 @@ const ScanText = ({ onToast, onSendToTTS }) => {
               {status === 'scanning' && (
                 <div className="absolute inset-0 bg-black/40 flex flex-col items-center justify-center gap-3">
                   <Icons.Loader s={32} c="text-white" />
-                  <p className="text-white font-medium text-sm">Reading text... {progress}%</p>
+                  <p className="text-white font-medium text-sm">{progress ? `Reading text... ${progress}%` : 'Reading text...'}</p>
                   <div className="w-48 h-1.5 bg-white/30 rounded-full overflow-hidden"><div className="h-full bg-white transition-all" style={{ width: `${progress}%` }} /></div>
                 </div>
               )}
@@ -915,7 +960,7 @@ const ScanText = ({ onToast, onSendToTTS }) => {
       </div>
 
       {status === 'done' && (
-        <div className="bg-warmWhite border border-sandDark rounded-2xl p-6 animate-fadeIn">
+        <div ref={resultRef} className="bg-warmWhite border border-sandDark rounded-2xl p-6 animate-fadeIn scroll-mt-4">
           <h3 className="text-sm font-semibold text-charcoal mb-3">Extracted text</h3>
           <textarea value={text} onChange={(e) => setText(e.target.value)} placeholder="No text found" className="w-full h-48 p-4 border border-sandDark rounded-xl text-sm resize-y outline-none focus:border-teal transition-colors bg-sand/30" />
           <div className="flex flex-wrap gap-3 mt-4">
@@ -1140,7 +1185,7 @@ const SpeechToText = ({ onToast, onSendToTTS }) => {
   const fileRef = useRef(null);
   const recRef = useRef({});
 
-  useEffect(() => () => { recRef.current.stream?.getTracks().forEach(t => t.stop()); clearInterval(recRef.current.timer); }, []);
+  useEffect(() => () => { recRef.current.mr?.state && recRef.current.mr.state !== 'inactive' && recRef.current.mr.stop(); recRef.current.stream?.getTracks().forEach(t => t.stop()); clearInterval(recRef.current.timer); }, []);
 
   const speakerName = (id) => names[id] || id;
   const plainText = (withTimes) => (segments || []).map(s => `${speakerOn() ? speakerName(s.speaker) + (withTimes ? ` [${clockLabel(s.start)}]` : '') + ': ' : ''}${s.text}`).join('\n');
@@ -1381,10 +1426,13 @@ const SoundIdentify = ({ onToast }) => {
         if (chunks.length) analyse(new Blob(chunks, { type: mr.mimeType }));
       };
       setSeconds(0);
-      rec.current = { mr, stream, raf: requestAnimationFrame(meter), timer: setInterval(() => setSeconds(t => { if (t + 1 >= MAX_SECONDS) stopRec(); return t + 1; }), 1000) };
+      rec.current = { mr, stream, raf: requestAnimationFrame(meter), timer: setInterval(() => setSeconds(t => Math.min(MAX_SECONDS, t + 1)), 1000) };
       mr.start(); setRecording(true);
     } catch (e) { onToast('Microphone permission was denied', 'error'); }
   };
+
+  // Stop automatically when the clip reaches the limit.
+  useEffect(() => { if (recording && seconds >= MAX_SECONDS) stopRec(); }, [recording, seconds]);
 
   const pickFile = (f) => {
     if (!f) return;
@@ -1705,7 +1753,7 @@ const VoiceAssistant = ({ onToast }) => {
   const clearChat = () => { stopSpeaking(); setMessages([]); setInput(''); };
 
   return (
-    <div className="animate-fadeIn max-w-3xl mx-auto flex flex-col" style={{ height: 'calc(100vh - 9rem)', minHeight: '28rem' }}>
+    <div className="animate-fadeIn max-w-3xl mx-auto flex flex-col va-height">
       <div className="mb-4 flex items-start justify-between gap-3 flex-wrap">
         <div>
           <h2 className="text-2xl font-display font-bold text-charcoal mb-1">Voice Assistant</h2>
@@ -1717,7 +1765,7 @@ const VoiceAssistant = ({ onToast }) => {
         </div>
       </div>
 
-      <div className="flex-1 bg-warmWhite border border-sandDark rounded-2xl p-4 overflow-y-auto mb-3 space-y-3">
+      <div className="flex-1 min-h-0 bg-warmWhite border border-sandDark rounded-2xl p-4 overflow-y-auto mb-3 space-y-3">
         {messages.length === 0 && !isLoading && (
           <div className="h-full flex flex-col items-center justify-center text-center text-charcoalLight px-6">
             <div className="w-14 h-14 rounded-full bg-teal/10 flex items-center justify-center mb-3"><Icons.Mic s={26} c="text-teal" /></div>
@@ -2038,7 +2086,11 @@ const RecordingStudio = ({ onToast, onSave }) => {
 
   // Every edit goes through here so Undo works.
   const commit = (next) => { setHistory(h => [...h.slice(-19), tracksRef.current]); setTracks(next); };
-  const undo = () => { setHistory(h => { if (!h.length) return h; setTracks(h[h.length - 1]); return h.slice(0, -1); }); };
+  const undo = () => {
+    if (!history.length) return;
+    setTracks(history[history.length - 1]);
+    setHistory(h => h.slice(0, -1));
+  };
   const updateTrack = (id, fn) => commit(tracks.map(t => t.id === id ? fn(t) : t));
   const addTrack = (buffer, name, extra = {}) => {
     const t = { id: 't' + Date.now() + Math.random().toString(36).slice(2, 5), name, buffer, offset: 0, gain: 1, muted: false, ...extra };
@@ -2186,7 +2238,7 @@ const RecordingStudio = ({ onToast, onSave }) => {
       const url = URL.createObjectURL(blob);
       if (saveToLibrary) {
         const d = Math.round(mixed.duration);
-        onSave({ id: Date.now(), title: `Studio mix ${new Date().toLocaleTimeString()}`, text: '', date: new Date().toISOString(), feature: 'Recording Studio', language: '-', voice: '-', duration: `${Math.floor(d / 60)}:${(d % 60).toString().padStart(2, '0')}`, audioUrl: url, thumbnail: 'wave' });
+        onSave({ id: Date.now(), title: `Studio mix ${new Date().toLocaleTimeString()}`, text: '', date: new Date().toISOString(), feature: 'Recording Studio', language: '-', voice: '-', duration: `${Math.floor(d / 60)}:${(d % 60).toString().padStart(2, '0')}`, audioUrl: url, blob, thumbnail: 'wave' });
         onToast('Saved to My Recordings', 'success');
       } else {
         const a = document.createElement('a'); a.href = url; a.download = `vozlens-studio.${format}`; a.click();
@@ -2302,10 +2354,21 @@ const MyRecordings = ({ recordings, onDelete, onRename, onToast }) => {
   const [filter, setFilter] = useState('all');
   const [editingId, setEditingId] = useState(null);
   const [editName, setEditName] = useState('');
-  const [speakingId, setSpeakingId] = useState(null);
+  const [playingId, setPlayingId] = useState(null);
+  const audioRef = useRef(null);
+
+  const stopAudio = () => {
+    if (audioRef.current) { audioRef.current.pause(); audioRef.current = null; }
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+    setPlayingId(null);
+  };
+  useEffect(() => () => {
+    if (audioRef.current) audioRef.current.pause();
+    if (window.speechSynthesis) window.speechSynthesis.cancel();
+  }, []);
 
   const filtered = recordings.filter(r => {
-    const matchesSearch = r.title.toLowerCase().includes(search.toLowerCase()) || r.language.toLowerCase().includes(search.toLowerCase());
+    const matchesSearch = (r.title || '').toLowerCase().includes(search.toLowerCase()) || (r.language || '').toLowerCase().includes(search.toLowerCase());
     const matchesFilter = filter === 'all' || r.feature === filter;
     return matchesSearch && matchesFilter;
   });
@@ -2331,33 +2394,46 @@ const MyRecordings = ({ recordings, onDelete, onRename, onToast }) => {
   };
 
   const playRecording = (r) => {
-    if (!r.text || !window.speechSynthesis) return;
-    window.speechSynthesis.cancel();
+    if (playingId === r.id) { stopAudio(); return; }
+    stopAudio();
+    if (r.audioUrl) {
+      const audio = new Audio(r.audioUrl);
+      audioRef.current = audio;
+      setPlayingId(r.id);
+      audio.onended = () => { setPlayingId(null); if (audioRef.current === audio) audioRef.current = null; };
+      audio.onerror = () => { setPlayingId(null); onToast('Could not play this recording', 'error'); };
+      audio.play().catch(() => { setPlayingId(null); onToast('Could not play this recording', 'error'); });
+      return;
+    }
+    if (!r.text || !window.speechSynthesis) { onToast('This recording has no audio to play', 'warning'); return; }
     const utterance = new SpeechSynthesisUtterance(r.text.slice(0, 500));
-    // Better language to locale map with proper accents
     const langToLocaleMap = {
-      en: 'en-US',
-      ur: 'ur-PK',
-      ar: 'ar-SA',
-      hi: 'hi-IN',
-      es: 'es-ES',
-      fr: 'fr-FR',
-      de: 'de-DE',
-      zh: 'zh-CN',
-      ja: 'ja-JP',
-      ko: 'ko-KR',
-      pt: 'pt-PT',
-      ru: 'ru-RU',
-      it: 'it-IT',
-      tr: 'tr-TR'
+      en: 'en-US', ur: 'ur-PK', ar: 'ar-SA', hi: 'hi-IN', es: 'es-ES', fr: 'fr-FR', de: 'de-DE',
+      zh: 'zh-CN', ja: 'ja-JP', ko: 'ko-KR', pt: 'pt-PT', ru: 'ru-RU', it: 'it-IT', tr: 'tr-TR'
     };
     const langKey = r.language?.split(' ')[0].toLowerCase() || 'en';
     utterance.lang = langToLocaleMap[langKey] || 'en-US';
     utterance.rate = 1;
     utterance.pitch = 1;
-    utterance.onstart = () => setSpeakingId(r.id);
-    utterance.onend = () => setSpeakingId(null);
+    utterance.onstart = () => setPlayingId(r.id);
+    utterance.onend = () => setPlayingId(null);
+    utterance.onerror = () => setPlayingId(null);
     window.speechSynthesis.speak(utterance);
+  };
+
+  const downloadRecording = (r) => {
+    if (r.audioUrl) {
+      const a = document.createElement('a');
+      a.href = r.audioUrl;
+      a.download = `${r.title || 'recording'}.wav`;
+      a.click();
+      return;
+    }
+    if (r.text) {
+      downloadBlob(new Blob([r.text], { type: 'text/plain;charset=utf-8' }), `${r.title || 'recording'}.txt`);
+    } else {
+      onToast('Nothing to download for this recording', 'warning');
+    }
   };
 
   const getIcon = (feature) => { if (feature === 'Text to Speech') return <Icons.Type s={20} />; if (feature === 'Accent Changer') return <Icons.ArrowRightLeft s={20} />; return <Icons.Music s={20} />; };
@@ -2376,7 +2452,7 @@ const MyRecordings = ({ recordings, onDelete, onRename, onToast }) => {
         <select value={filter} onChange={(e) => setFilter(e.target.value)} className="px-4 py-3 bg-warmWhite border border-sandDark rounded-xl text-sm outline-none focus:border-teal cursor-pointer">
           <option value="all">All Features</option>
           <option value="Text to Speech">Text to Speech</option>
-          
+          <option value="Recording Studio">Recording Studio</option>
         </select>
       </div>
       {filtered.length === 0 ? (
@@ -2413,19 +2489,12 @@ const MyRecordings = ({ recordings, onDelete, onRename, onToast }) => {
                 </div>
               </div>
               <div className="flex items-center gap-1">
-                <button onClick={() => playRecording(recording)} className={`p-2 rounded-lg transition-colors ${speakingId === recording.id ? 'bg-red-500 text-white' : 'hover:bg-sand'}`} title="Play">
-                  {speakingId === recording.id ? <Icons.Square s={16} /> : <Icons.Play s={16} />}
+                <button onClick={() => playRecording(recording)} className={`p-2 rounded-lg transition-colors ${playingId === recording.id ? 'bg-red-500 text-white' : 'hover:bg-sand'}`} title={playingId === recording.id ? 'Stop' : 'Play'}>
+                  {playingId === recording.id ? <Icons.Square s={16} /> : <Icons.Play s={16} />}
                 </button>
-                <button onClick={() => { 
-                  const blob = new Blob([recording.text || ''], { type: 'text/plain' }); 
-                  const url = URL.createObjectURL(blob); 
-                  const a = document.createElement('a'); 
-                  a.href = url; 
-                  a.download = `${recording.title}.txt`; 
-                  a.click(); 
-                }} className="p-2 hover:bg-sand rounded-lg transition-colors" title="Download"><Icons.Download s={16} /></button>
+                <button onClick={() => downloadRecording(recording)} className="p-2 hover:bg-sand rounded-lg transition-colors" title="Download"><Icons.Download s={16} /></button>
                 <button onClick={() => startRename(recording)} className="p-2 hover:bg-sand rounded-lg transition-colors" title="Rename"><Icons.Edit3 s={16} /></button>
-                <button onClick={() => { navigator.clipboard.writeText(recording.text || ''); onToast('Text copied to clipboard', 'success'); }} className="p-2 hover:bg-sand rounded-lg transition-colors" title="Share"><Icons.Share2 s={16} /></button>
+                <button onClick={() => { if (!recording.text) { onToast('This recording has no text to copy', 'warning'); return; } navigator.clipboard.writeText(recording.text).then(() => onToast('Text copied to clipboard', 'success')).catch(() => onToast('Could not copy', 'error')); }} className="p-2 hover:bg-sand rounded-lg transition-colors" title="Copy text"><Icons.Share2 s={16} /></button>
                 <button onClick={() => handleDelete(recording.id)} className="p-2 hover:bg-red-50 text-red-500 rounded-lg transition-colors" title="Delete"><Icons.Trash2 s={16} /></button>
               </div>
             </div>
@@ -2536,35 +2605,66 @@ const App = () => {
   const [recordings, setRecordings] = useState([]);
   const [toast, setToast] = useState(null);
   const [backendOnline, setBackendOnline] = useState(true);
-  const [theme, setTheme] = useState('light');
+  const [theme, setTheme] = useState(() => { try { return localStorage.getItem('vozlens-theme') || 'light'; } catch (e) { return 'light'; } });
 
   // Apply dark mode class to root
   useEffect(() => {
     const root = document.getElementById('root');
     if (theme === 'dark') { root.classList.add('dark-mode'); document.body.style.background = '#121822'; }
     else { root.classList.remove('dark-mode'); document.body.style.background = ''; }
+    try { localStorage.setItem('vozlens-theme', theme); } catch (e) { /* storage unavailable */ }
   }, [theme]);
 
   // Check backend health on load
   useEffect(() => {
+    let cancelled = false;
     api.get('/api/health')
-      .then(() => setBackendOnline(true))
-      .catch(() => setBackendOnline(false));
+      .then(() => { if (!cancelled) setBackendOnline(true); })
+      .catch(() => { if (!cancelled) setBackendOnline(false); });
 
     // Load recordings from backend
     api.get('/api/recordings')
-      .then(data => { if (data.recordings) setRecordings(data.recordings); })
+      .then(data => { if (!cancelled && data.recordings) setRecordings(prev => prev.length ? prev : data.recordings); })
       .catch(() => { /* use local state */ });
+
+    // Restore this browser's saved recordings (with their audio) from IndexedDB
+    StudioDB.get('recordings').then(stored => {
+      if (cancelled || !Array.isArray(stored)) return;
+      const locals = stored.filter(r => r && r.blob && r.meta).map(r => ({ ...r.meta, audioUrl: URL.createObjectURL(r.blob) }));
+      if (locals.length) setRecordings(prev => {
+        const ids = new Set(prev.map(r => String(r.id)));
+        return [...prev, ...locals.filter(r => !ids.has(String(r.id)))];
+      });
+    }).catch(() => { /* no saved recordings */ });
+
+    return () => { cancelled = true; };
   }, []);
 
   const showToast = (message, type) => setToast({ message, type });
 
-  const addRecording = (recording) => {
-    setRecordings(prev => [recording, ...prev]);
+  const persistRecordings = (update) => {
+    StudioDB.get('recordings')
+      .then(stored => StudioDB.set('recordings', update(Array.isArray(stored) ? stored : [])))
+      .catch(() => { /* storage full or unavailable */ });
   };
 
-  const deleteRecording = (id) => setRecordings(prev => prev.filter(r => r.id !== id));
-  const renameRecording = (id, newTitle) => setRecordings(prev => prev.map(r => r.id === id ? { ...r, title: newTitle } : r));
+  const addRecording = (recording) => {
+    setRecordings(prev => [recording, ...prev]);
+    if (recording.blob) {
+      const { blob, ...meta } = recording;
+      meta.audioUrl = null; // recreated from the blob when the page loads again
+      persistRecordings(list => [{ meta, blob }, ...list.filter(r => String(r?.meta?.id) !== String(meta.id))]);
+    }
+  };
+
+  const deleteRecording = (id) => {
+    setRecordings(prev => prev.filter(r => r.id !== id));
+    persistRecordings(list => list.filter(r => String(r?.meta?.id) !== String(id)));
+  };
+  const renameRecording = (id, newTitle) => {
+    setRecordings(prev => prev.map(r => r.id === id ? { ...r, title: newTitle } : r));
+    persistRecordings(list => list.map(r => String(r?.meta?.id) === String(id) ? { ...r, meta: { ...r.meta, title: newTitle } } : r));
+  };
 
   const navItems = [
     { group: 'Voice' },
@@ -2600,7 +2700,7 @@ const App = () => {
   };
 
   return (
-    <div className="h-screen flex overflow-hidden">
+    <div className="h-screen flex overflow-hidden" style={{ height: '100dvh' }}>
 
       {/* Mobile overlay */}
       {mobileSidebarOpen && (
@@ -2691,7 +2791,7 @@ const App = () => {
         </header>
 
         {/* Content area */}
-        <div className="flex-1 overflow-y-auto p-4 lg:p-8">
+        <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 pb-28 lg:p-8">
           {renderContent()}
         </div>
       </main>

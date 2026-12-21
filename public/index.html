@@ -707,38 +707,111 @@ const prepareForOCR = (img) => {
   return canvas;
 };
 
-const ScanText = ({ onToast, onSendToTTS }) => {
+// ============================================
+// FULL-SCREEN CAMERA (shared by Scan Text, Prescription Reader and Identify Picture)
+// ============================================
+const CameraCapture = ({ open, title, hint, captureLabel, onClose, onCapture, onError }) => {
   const videoRef = useRef(null);
   const streamRef = useRef(null);
+  const [ready, setReady] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+    setReady(false);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      onError('Camera is not supported in this browser');
+      onClose();
+      return;
+    }
+    navigator.mediaDevices
+      .getUserMedia({ video: { facingMode: { ideal: 'environment' }, width: { ideal: 1920 }, height: { ideal: 1080 } }, audio: false })
+      .then(stream => {
+        if (cancelled) { stream.getTracks().forEach(t => t.stop()); return; }
+        streamRef.current = stream;
+        const video = videoRef.current;
+        if (video) { video.srcObject = stream; video.play().catch(() => {}); }
+      })
+      .catch(() => {
+        if (cancelled) return;
+        onError('Camera access denied or unavailable');
+        onClose();
+      });
+    return () => {
+      cancelled = true;
+      if (streamRef.current) streamRef.current.getTracks().forEach(t => t.stop());
+      streamRef.current = null;
+    };
+  }, [open]);
+
+  // Esc closes the camera, like a native camera sheet.
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, onClose]);
+
+  if (!open) return null;
+
+  const snap = () => {
+    const video = videoRef.current;
+    if (!video || !video.videoWidth) return;
+    const canvas = document.createElement('canvas');
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+    canvas.getContext('2d').drawImage(video, 0, 0);
+    onCapture(canvas);
+  };
+
+  return (
+    <div className="fixed inset-0 z-[80] bg-black flex flex-col animate-fadeIn" style={{ height: '100dvh' }}>
+      <div className="flex items-center justify-between gap-3 px-4 pb-2 text-white" style={{ paddingTop: 'max(0.75rem, env(safe-area-inset-top))' }}>
+        <div className="min-w-0">
+          <p className="font-medium text-sm truncate">{title || 'Camera'}</p>
+          {hint && <p className="text-[11px] text-white/60 truncate">{hint}</p>}
+        </div>
+        <button onClick={onClose} aria-label="Close camera" className="w-10 h-10 flex-none rounded-full bg-white/10 hover:bg-white/20 flex items-center justify-center text-white transition-colors">
+          <Icons.X s={20} />
+        </button>
+      </div>
+
+      <div className="relative flex-1 overflow-hidden bg-black">
+        <video ref={videoRef} autoPlay playsInline muted onLoadedMetadata={() => setReady(true)} className="absolute inset-0 w-full h-full object-cover" />
+        {!ready && (
+          <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 text-white">
+            <Icons.Loader s={30} c="text-white" />
+            <p className="text-sm text-white/70">Starting camera...</p>
+          </div>
+        )}
+      </div>
+
+      <div className="flex flex-col items-center gap-2 px-6 pt-4" style={{ paddingBottom: 'max(1.25rem, env(safe-area-inset-bottom))' }}>
+        <button onClick={snap} disabled={!ready} aria-label={captureLabel || 'Take photo'} className="w-20 h-20 rounded-full border-4 border-white flex items-center justify-center disabled:opacity-40 active:scale-95 transition-transform">
+          <span className="w-14 h-14 rounded-full bg-white" />
+        </button>
+        <p className="text-[11px] text-white/70">{ready ? (captureLabel || 'Tap to take the photo') : 'Starting camera...'}</p>
+      </div>
+    </div>
+  );
+};
+
+const ScanText = ({ onToast, onSendToTTS }) => {
   const fileRef = useRef(null);
   const [language, setLanguage] = useState('en');
-  const [cameraOn, setCameraOn] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [image, setImage] = useState(null);
   const [text, setText] = useState('');
   const [progress, setProgress] = useState(0);
   const [status, setStatus] = useState('idle'); // idle | scanning | done
   const [dragOver, setDragOver] = useState(false);
 
-  const stopCamera = () => {
-    if (streamRef.current) streamRef.current.getTracks().forEach(t => t.stop());
-    streamRef.current = null;
-    setCameraOn(false);
-  };
-  useEffect(() => stopCamera, []);
-
-  const startCamera = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-      streamRef.current = stream;
-      setCameraOn(true);
-      setImage(null);
-      setText('');
-      setStatus('idle');
-      // The <video> element only exists after cameraOn renders.
-      setTimeout(() => { if (videoRef.current) videoRef.current.srcObject = stream; }, 0);
-    } catch (err) {
-      onToast('Camera access denied or unavailable', 'error');
-    }
+  const openCamera = () => {
+    setImage(null);
+    setText('');
+    setStatus('idle');
+    setProgress(0);
+    setCameraOpen(true);
   };
 
   const runOCR = async (dataUrl) => {
@@ -764,21 +837,8 @@ const ScanText = ({ onToast, onSendToTTS }) => {
     }
   };
 
-  const capture = () => {
-    const video = videoRef.current;
-    if (!video || !video.videoWidth) { onToast('Camera is still starting, try again', 'warning'); return; }
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    canvas.getContext('2d').drawImage(video, 0, 0);
-    const dataUrl = canvas.toDataURL('image/png');
-    stopCamera();
-    runOCR(dataUrl);
-  };
-
   const loadFile = (file) => {
     if (!file || !file.type.startsWith('image/')) { onToast('Please choose an image file', 'error'); return; }
-    stopCamera();
     const reader = new FileReader();
     reader.onload = () => runOCR(reader.result);
     reader.readAsDataURL(file);
@@ -799,10 +859,19 @@ const ScanText = ({ onToast, onSendToTTS }) => {
     catch (e) { onToast('Could not copy', 'error'); }
   };
 
-  const reset = () => { stopCamera(); setImage(null); setText(''); setStatus('idle'); setProgress(0); };
+  const reset = () => { setImage(null); setText(''); setStatus('idle'); setProgress(0); };
 
   return (
     <div className="animate-fadeIn max-w-3xl mx-auto">
+      <CameraCapture
+        open={cameraOpen}
+        title="Scan text"
+        hint="Point the camera at the page or screen"
+        captureLabel="Tap to scan"
+        onClose={() => setCameraOpen(false)}
+        onError={(msg) => onToast(msg, 'error')}
+        onCapture={(canvas) => { setCameraOpen(false); runOCR(canvas.toDataURL('image/png')); }}
+      />
       <div className="mb-6">
         <h2 className="text-2xl font-display font-bold text-charcoal mb-1">Scan Text</h2>
         <p className="text-charcoalLight text-sm">Take a photo, paste a screenshot or upload an image, and get the text back</p>
@@ -813,17 +882,7 @@ const ScanText = ({ onToast, onSendToTTS }) => {
           <SearchableDropdown options={LANGUAGES} value={language} onChange={setLanguage} placeholder="Text language" label="Text language" icon={Icons.Globe} />
         </div>
 
-        {cameraOn ? (
-          <div>
-            <div className="rounded-xl overflow-hidden bg-black aspect-video mb-4">
-              <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" />
-            </div>
-            <div className="flex gap-3">
-              <button onClick={capture} className="flex items-center gap-2 px-6 py-3 bg-teal hover:bg-tealDark text-white rounded-xl font-medium text-sm transition-colors"><Icons.Camera s={18} /> Take Photo</button>
-              <button onClick={stopCamera} className="px-6 py-3 border border-sandDark text-charcoal hover:bg-sand rounded-xl font-medium text-sm transition-colors">Cancel</button>
-            </div>
-          </div>
-        ) : image ? (
+        {image ? (
           <div>
             <div className="relative rounded-xl overflow-hidden bg-sand/40 border border-sandDark mb-4 flex items-center justify-center max-h-80">
               <img src={image} alt="Image being scanned" className="max-h-80 object-contain" />
@@ -847,7 +906,7 @@ const ScanText = ({ onToast, onSendToTTS }) => {
             <p className="text-charcoal font-medium mb-1">Paste a screenshot (Ctrl+V), drop an image here, or choose a source</p>
             <p className="text-charcoalLight text-xs mb-5">The text is extracted as soon as the image is added</p>
             <div className="flex flex-wrap gap-3 justify-center">
-              <button onClick={startCamera} className="flex items-center gap-2 px-6 py-3 bg-teal hover:bg-tealDark text-white rounded-xl font-medium text-sm transition-colors"><Icons.Camera s={18} /> Open Camera</button>
+              <button onClick={openCamera} className="flex items-center gap-2 px-6 py-3 bg-teal hover:bg-tealDark text-white rounded-xl font-medium text-sm transition-colors"><Icons.Camera s={18} /> Open Camera</button>
               <button onClick={() => fileRef.current && fileRef.current.click()} className="flex items-center gap-2 px-6 py-3 border-2 border-teal text-teal hover:bg-teal hover:text-white rounded-xl font-medium text-sm transition-colors"><Icons.Download s={18} c="rotate-180" /> Upload Image</button>
             </div>
             <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { loadFile(e.target.files[0]); e.target.value = ''; }} />
@@ -899,26 +958,15 @@ const buildICS = (medicines, clock) => {
 };
 
 const PrescriptionReader = ({ onToast }) => {
-  const videoRef = useRef(null);
-  const streamRef = useRef(null);
   const fileRef = useRef(null);
   const requestRef = useRef(0); // ignore answers for an older photo
-  const [cameraOn, setCameraOn] = useState(false);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [image, setImage] = useState(null);
   const [busy, setBusy] = useState(false);
   const [medicines, setMedicines] = useState(null);
   const [clock, setClock] = useState(Object.fromEntries(RX_SLOTS.map(([id, , time]) => [id, time])));
 
-  const stopCamera = () => { streamRef.current?.getTracks().forEach(t => t.stop()); streamRef.current = null; setCameraOn(false); };
-  useEffect(() => stopCamera, []);
-
-  const startCamera = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment', width: { ideal: 1920 }, height: { ideal: 1080 } } });
-      streamRef.current = stream; setCameraOn(true); setImage(null); setMedicines(null);
-      setTimeout(() => { if (videoRef.current) videoRef.current.srcObject = stream; }, 0);
-    } catch (e) { onToast('Camera access denied or unavailable', 'error'); }
-  };
+  const openCamera = () => { setImage(null); setMedicines(null); setCameraOpen(true); };
 
   // Keep up to 2000px so handwriting stays legible and the upload stays small.
   const read = async (source, w, h) => {
@@ -940,16 +988,8 @@ const PrescriptionReader = ({ onToast }) => {
     if (id === requestRef.current) setBusy(false);
   };
 
-  const snap = () => {
-    const v = videoRef.current;
-    if (!v || !v.videoWidth) { onToast('Camera is still starting, try again', 'warning'); return; }
-    const frame = document.createElement('canvas'); frame.width = v.videoWidth; frame.height = v.videoHeight; frame.getContext('2d').drawImage(v, 0, 0);
-    stopCamera(); read(frame, frame.width, frame.height);
-  };
-
   const loadFile = (file) => {
     if (!file || !file.type.startsWith('image/')) { onToast('Please choose an image file', 'error'); return; }
-    stopCamera();
     const url = URL.createObjectURL(file); const img = new Image();
     img.onload = () => { read(img, img.naturalWidth, img.naturalHeight); URL.revokeObjectURL(url); };
     img.onerror = () => onToast('Could not open that image', 'error');
@@ -983,31 +1023,28 @@ const PrescriptionReader = ({ onToast }) => {
 
   return (
     <div className="animate-fadeIn">
+      <CameraCapture
+        open={cameraOpen}
+        title="Read a prescription"
+        hint="Fit the whole paper inside the frame"
+        captureLabel="Tap to capture"
+        onClose={() => setCameraOpen(false)}
+        onError={(msg) => onToast(msg, 'error')}
+        onCapture={(canvas) => { setCameraOpen(false); read(canvas, canvas.width, canvas.height); }}
+      />
       <div className="bg-warmWhite border border-sandDark rounded-2xl p-6 mb-5">
         <p className="text-sm text-charcoal mb-4">This is a reading aid, not medical advice. AI can misread handwriting: check every medicine against the paper, and ask your pharmacist if unsure. The photo is sent to Google Gemini to be read.</p>
-        {cameraOn ? (
-          <div>
-            <div className="rounded-xl overflow-hidden bg-black mb-4"><video ref={videoRef} autoPlay playsInline muted className="w-full max-h-96 object-contain" /></div>
-            <div className="flex gap-3">
-              <button onClick={snap} className={button}>Take photo</button>
-              <button onClick={stopCamera} className={button}>Cancel</button>
-            </div>
+        {image && (
+          <div className="relative rounded-xl overflow-auto bg-sand/40 border border-sandDark mb-4 max-h-96">
+            <img src={image} alt="Your prescription" className="w-full" />
+            {busy && <div className="absolute inset-0 bg-black/40 flex flex-col items-center justify-center gap-2"><Icons.Loader s={32} c="text-white" /><p className="text-white text-sm font-medium">Reading the prescription...</p></div>}
           </div>
-        ) : (
-          <>
-            {image && (
-              <div className="relative rounded-xl overflow-auto bg-sand/40 border border-sandDark mb-4 max-h-96">
-                <img src={image} alt="Your prescription" className="w-full" />
-                {busy && <div className="absolute inset-0 bg-black/40 flex flex-col items-center justify-center gap-2"><Icons.Loader s={32} c="text-white" /><p className="text-white text-sm font-medium">Reading the prescription...</p></div>}
-              </div>
-            )}
-            <div className="flex flex-wrap gap-3">
-              <button onClick={startCamera} disabled={busy} className={button}>Open camera</button>
-              <button onClick={() => fileRef.current && fileRef.current.click()} disabled={busy} className={button}>Upload photo</button>
-              <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { loadFile(e.target.files[0]); e.target.value = ''; }} />
-            </div>
-          </>
         )}
+        <div className="flex flex-wrap gap-3">
+          <button onClick={openCamera} disabled={busy} className={button}>Open camera</button>
+          <button onClick={() => fileRef.current && fileRef.current.click()} disabled={busy} className={button}>Upload photo</button>
+          <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { loadFile(e.target.files[0]); e.target.value = ''; }} />
+        </div>
       </div>
 
       {medicines && (
@@ -1404,24 +1441,19 @@ const SoundIdentify = ({ onToast }) => {
 };
 
 const PictureIdentify = ({ onToast }) => {
-  const videoRef = useRef(null);
-  const streamRef = useRef(null);
   const fileRef = useRef(null);
-  const [cameraOn, setCameraOn] = useState(false);
+  const resultRef = useRef(null);
+  const [cameraOpen, setCameraOpen] = useState(false);
   const [image, setImage] = useState(null);
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState(null);
 
-  const stopCamera = () => { streamRef.current?.getTracks().forEach(t => t.stop()); streamRef.current = null; setCameraOn(false); };
-  useEffect(() => stopCamera, []);
+  const openCamera = () => { setImage(null); setResult(null); setCameraOpen(true); };
 
-  const startCamera = async () => {
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
-      streamRef.current = stream; setCameraOn(true); setImage(null); setResult(null);
-      setTimeout(() => { if (videoRef.current) videoRef.current.srcObject = stream; }, 0);
-    } catch (e) { onToast('Camera access denied or unavailable', 'error'); }
-  };
+  // Bring the details into view as soon as the photo has been read.
+  useEffect(() => {
+    if (result && resultRef.current) resultRef.current.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }, [result]);
 
   // Shrink to at most 1280px as JPEG so uploads stay small and fast.
   const analyse = async (source, w, h) => {
@@ -1440,17 +1472,8 @@ const PictureIdentify = ({ onToast }) => {
     setBusy(false);
   };
 
-  const snap = () => {
-    const v = videoRef.current;
-    if (!v || !v.videoWidth) { onToast('Camera is still starting, try again', 'warning'); return; }
-    const w = v.videoWidth, h = v.videoHeight;
-    const frame = document.createElement('canvas'); frame.width = w; frame.height = h; frame.getContext('2d').drawImage(v, 0, 0);
-    stopCamera(); analyse(frame, w, h);
-  };
-
   const loadFile = (file) => {
     if (!file || !file.type.startsWith('image/')) { onToast('Please choose an image file', 'error'); return; }
-    stopCamera();
     const url = URL.createObjectURL(file); const img = new Image();
     img.onload = () => { analyse(img, img.naturalWidth, img.naturalHeight); URL.revokeObjectURL(url); };
     img.onerror = () => onToast('Could not open that image', 'error');
@@ -1469,35 +1492,32 @@ const PictureIdentify = ({ onToast }) => {
   const k = result ? kindStyle(result.kind) : null;
   return (
     <div>
-      <div className="bg-warmWhite border border-sandDark rounded-2xl p-6 mb-5">
-        {cameraOn ? (
-          <div>
-            <div className="rounded-xl overflow-hidden bg-black aspect-video mb-4"><video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" /></div>
-            <div className="flex gap-3">
-              <button onClick={snap} className="flex items-center gap-2 px-6 py-3 bg-teal hover:bg-tealDark text-white rounded-xl font-medium text-sm"><Icons.Camera s={18} /> Take photo &amp; identify</button>
-              <button onClick={stopCamera} className="px-6 py-3 border border-sandDark text-charcoal hover:bg-sand rounded-xl font-medium text-sm">Cancel</button>
-            </div>
+      <CameraCapture
+        open={cameraOpen}
+        title="Identify picture"
+        hint="Point the camera at what you want to identify"
+        captureLabel="Take photo & identify"
+        onClose={() => setCameraOpen(false)}
+        onError={(msg) => onToast(msg, 'error')}
+        onCapture={(canvas) => { setCameraOpen(false); analyse(canvas, canvas.width, canvas.height); }}
+      />
+      <div className="bg-warmWhite border border-sandDark rounded-2xl p-4 sm:p-6 mb-5">
+        {image && (
+          <div className="relative rounded-xl overflow-hidden bg-sand/40 border border-sandDark mb-4 flex items-center justify-center max-h-[60vh] sm:max-h-96">
+            <img src={image} alt="Picture being identified" className="max-h-[60vh] sm:max-h-96 w-auto max-w-full object-contain" />
+            {busy && <div className="absolute inset-0 bg-black/40 flex flex-col items-center justify-center gap-2"><Icons.Loader s={32} c="text-white" /><p className="text-white text-sm font-medium">Looking closely...</p></div>}
           </div>
-        ) : (
-          <>
-            {image && (
-              <div className="relative rounded-xl overflow-hidden bg-sand/40 border border-sandDark mb-4 flex items-center justify-center max-h-80">
-                <img src={image} alt="Picture being identified" className="max-h-80 object-contain" />
-                {busy && <div className="absolute inset-0 bg-black/40 flex flex-col items-center justify-center gap-2"><Icons.Loader s={32} c="text-white" /><p className="text-white text-sm font-medium">Looking closely...</p></div>}
-              </div>
-            )}
-            <p className="text-sm text-charcoalLight mb-4">{image ? 'Try another picture:' : 'Take a photo, upload a picture or paste one with Ctrl+V.'}</p>
-            <div className="flex flex-wrap gap-3">
-              <button onClick={startCamera} disabled={busy} className="flex items-center gap-2 px-6 py-3 bg-teal hover:bg-tealDark text-white rounded-xl font-medium text-sm disabled:opacity-50"><Icons.Camera s={18} /> Open camera</button>
-              <button onClick={() => fileRef.current && fileRef.current.click()} disabled={busy} className="px-6 py-3 border-2 border-teal text-teal hover:bg-teal hover:text-white rounded-xl font-medium text-sm transition-colors disabled:opacity-50">Upload picture</button>
-              <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { loadFile(e.target.files[0]); e.target.value = ''; }} />
-            </div>
-          </>
         )}
+        <p className="text-sm text-charcoalLight mb-4">{image ? 'Try another picture:' : 'Take a photo, upload a picture or paste one with Ctrl+V.'}</p>
+        <div className="flex flex-wrap gap-3">
+          <button onClick={openCamera} disabled={busy} className="flex items-center gap-2 px-6 py-3 bg-teal hover:bg-tealDark text-white rounded-xl font-medium text-sm disabled:opacity-50"><Icons.Camera s={18} /> Open camera</button>
+          <button onClick={() => fileRef.current && fileRef.current.click()} disabled={busy} className="px-6 py-3 border-2 border-teal text-teal hover:bg-teal hover:text-white rounded-xl font-medium text-sm transition-colors disabled:opacity-50">Upload picture</button>
+          <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={(e) => { loadFile(e.target.files[0]); e.target.value = ''; }} />
+        </div>
       </div>
 
       {result && (
-        <div className="bg-warmWhite border border-sandDark rounded-2xl p-6 animate-fadeIn">
+        <div ref={resultRef} className="bg-warmWhite border border-sandDark rounded-2xl p-4 sm:p-6 animate-fadeIn scroll-mt-4">
           <div className="flex items-center gap-3 mb-3">
             <div className="text-4xl leading-none">{k.icon}</div>
             <div><div className="text-xs text-charcoalLight">This picture shows</div><span className={`px-3 py-1 rounded-full text-sm font-semibold ${k.color}`}>{k.label}</span></div>

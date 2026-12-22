@@ -114,13 +114,16 @@ const isSystemVoiceMale = (name) => {
 // ============================================
 // API CONFIG
 // ============================================
-const API_BASE = (window.location.hostname === 'localhost' || window.location.hostname === '127.0.0.1') ? 'http://localhost:3001' : '';
+const API_BASE = window.location.origin;
 
 
 const api = {
-  get: (path) => fetch(`${API_BASE}${path}`).then(r => r.json()),
+  get: async (path) => {
+    const response = await fetch(`${API_BASE}${path}`);
+    if (!response.ok) throw new Error('Request failed');
+    return response.json();
+  },
   post: (path, data) => fetch(`${API_BASE}${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }).then(r => r.json()),
-  postForm: (path, formData) => fetch(`${API_BASE}${path}`, { method: 'POST', body: formData }).then(r => r.json()),
   put: (path, data) => fetch(`${API_BASE}${path}`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) }).then(r => r.json()),
   del: (path) => fetch(`${API_BASE}${path}`, { method: 'DELETE' }).then(r => r.json()),
 };
@@ -490,17 +493,36 @@ const AudioPlayer = ({ audioUrl, text, language, onEnded, compact }) => {
 // ============================================
 // TEXT TO SPEECH (server-side Gemini voices)
 // ============================================
+const readSettings = () => {
+  let saved;
+  try { saved = JSON.parse(localStorage.getItem('vozlens-settings')); } catch (e) { /* use defaults */ }
+  return {
+    autoSave: saved?.autoSave !== false,
+    defaultLang: LANGUAGES.some(l => l.code === saved?.defaultLang) ? saved.defaultLang : 'en',
+    quality: ['standard', 'high', 'ultra'].includes(saved?.quality) ? saved.quality : 'high'
+  };
+};
+
+const convertAudio = async (blob, format) => {
+  const query = new URLSearchParams({ format, quality: readSettings().quality });
+  const response = await fetch(`${API_BASE}/api/convert?${query}`, {
+    method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: blob
+  });
+  if (!response.ok) {
+    const error = await response.json().catch(() => ({}));
+    throw new Error(error.error || 'Conversion failed');
+  }
+  return response.blob();
+};
+
 const TextToSpeech = ({ onSave, onToast, initialText = '' }) => {
   const [text, setText] = useState(initialText.slice(0, 5000));
-  const [language, setLanguage] = useState(() => {
-    try {
-      const saved = JSON.parse(localStorage.getItem('vozlens-settings') || '{}');
-      return LANGUAGES.some(l => l.code === saved.defaultLang) ? saved.defaultLang : 'en';
-    } catch (e) { return 'en'; }
-  });
+  const [settings] = useState(readSettings);
+  const [language, setLanguage] = useState(settings.defaultLang);
   const [voice, setVoice] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [generatedAudio, setGeneratedAudio] = useState(null);
+  useEffect(() => () => { if (generatedAudio) URL.revokeObjectURL(generatedAudio); }, [generatedAudio]);
   const [audioBlob, setAudioBlob] = useState(null);
   const [speed, setSpeed] = useState('normal');
   const [style, setStyle] = useState('normal');
@@ -601,11 +623,10 @@ const TextToSpeech = ({ onSave, onToast, initialText = '' }) => {
         throw Object.assign(new Error(err.error || 'Generation failed'), { code: err.code });
       }
       const blob = await res.blob();
-      if (generatedAudio) URL.revokeObjectURL(generatedAudio);
       const url = URL.createObjectURL(blob);
       setAudioBlob(blob);
       setGeneratedAudio(url);
-      saveLocalRecording(blob);
+      if (settings.autoSave) saveLocalRecording(blob);
       onToast('Voice generated! Press play or download it.', 'success');
     } catch (err) {
       console.error(err);
@@ -626,13 +647,7 @@ const TextToSpeech = ({ onSave, onToast, initialText = '' }) => {
       let out = audioBlob;
       if (format !== 'wav') {
         setIsConverting(true);
-        const res = await fetch(`${API_BASE}/api/convert?format=${format}`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'audio/wav' },
-          body: audioBlob
-        });
-        if (!res.ok) throw new Error('Conversion failed');
-        out = await res.blob();
+        out = await convertAudio(audioBlob, format);
       }
       const url = URL.createObjectURL(out);
       const a = document.createElement('a');
@@ -739,14 +754,14 @@ const TextToSpeech = ({ onSave, onToast, initialText = '' }) => {
           </div>
 
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-5 border-t border-sandDark">
-            <p className="text-xs text-charcoalLight order-2 sm:order-1">The generated audio is saved to My Recordings automatically.</p>
+            {settings.autoSave && <p className="text-xs text-charcoalLight order-2 sm:order-1">The generated audio is saved to My Recordings automatically.</p>}
             <button
               type="button"
               onClick={generateAndSave}
               disabled={isGenerating || !text.trim()}
               className="order-1 sm:order-2 w-full sm:w-auto min-h-[48px] flex items-center justify-center gap-2 px-7 py-3 bg-teal hover:bg-tealDark text-white rounded-xl font-semibold text-sm transition-colors disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
             >
-              {isGenerating ? <><Icons.Loader s={18} /> Generating...</> : <><Icons.Sparkles s={18} /> Generate &amp; Save</>}
+              {isGenerating ? <><Icons.Loader s={18} /> Generating...</> : <><Icons.Sparkles s={18} /> {settings.autoSave ? 'Generate & Save' : 'Generate audio'}</>}
             </button>
           </div>
         </div>
@@ -944,7 +959,7 @@ const ScanText = ({ onToast, onSendToTTS }) => {
   const fileRef = useRef(null);
   const ocrRequest = useRef(0);
   const resultRef = useRef(null);
-  const [language, setLanguage] = useState('en');
+  const [language, setLanguage] = useState(() => readSettings().defaultLang);
   const [cameraOpen, setCameraOpen] = useState(false);
   const [image, setImage] = useState(null);
   const [text, setText] = useState('');
@@ -1356,8 +1371,14 @@ const SpeechToText = ({ onToast, onSendToTTS }) => {
   useEffect(() => () => { recRef.current.mr?.state && recRef.current.mr.state !== 'inactive' && recRef.current.mr.stop(); recRef.current.stream?.getTracks().forEach(t => t.stop()); clearInterval(recRef.current.timer); }, []);
 
   const speakerName = (id) => names[id] || id;
-  const plainText = (withTimes) => (segments || []).map(s => `${speakerOn() ? speakerName(s.speaker) + (withTimes ? ` [${clockLabel(s.start)}]` : '') + ': ' : ''}${s.text}`).join('\n');
   const speakerOn = () => speakersOn && new Set((segments || []).map(s => s.speaker)).size > 1;
+  const plainText = (withTimes) => {
+    const showSpeakers = speakerOn();
+    return (segments || []).map(s => {
+      const label = [showSpeakers && speakerName(s.speaker), withTimes && `[${clockLabel(s.start)}]`].filter(Boolean).join(' ');
+      return label ? `${label}: ${s.text}` : s.text;
+    }).join('\n');
+  };
   const onlyText = () => (segments || []).map(s => s.text).join(' ');
 
   const reset = () => { setSegments(null); setSummary(null); setTranslation(''); setNames({}); };
@@ -1394,7 +1415,7 @@ const SpeechToText = ({ onToast, onSendToTTS }) => {
   };
 
   const transcribe = async () => {
-    if (!file) return;
+    if (!file || busy || recording) return;
     setBusy('transcribe'); reset();
     try {
       const res = await fetch(`${API_BASE}/api/stt/transcribe?lang=${language}&speakers=${speakersOn ? 1 : 0}`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
@@ -1407,6 +1428,7 @@ const SpeechToText = ({ onToast, onSendToTTS }) => {
   };
 
   const doSummary = async () => {
+    if (busy) return;
     setBusy('summary');
     try {
       const text = segments.map(s => `[${Math.round(s.start)}] ${speakerName(s.speaker)}: ${s.text}`).join('\n');
@@ -1416,6 +1438,7 @@ const SpeechToText = ({ onToast, onSendToTTS }) => {
   };
 
   const doTranslate = async () => {
+    if (busy) return;
     setBusy('translate');
     try { setTranslation((await callJSON('/api/text/translate', { text: plainText(false), target })).translation); }
     catch (e) { onToast(e.message, 'error'); }
@@ -1450,7 +1473,7 @@ const SpeechToText = ({ onToast, onSendToTTS }) => {
         subtitle="Turn any recording or video into text, with speaker labels. Urdu, English and mixed speech work."
       />
 
-      <div className="bg-warmWhite border border-sandDark rounded-2xl p-5 sm:p-6 mb-6 card-elevated">
+      <fieldset disabled={Boolean(busy)} className="min-w-0 bg-warmWhite border border-sandDark rounded-2xl p-5 sm:p-6 mb-6 card-elevated">
         <div className="flex flex-wrap gap-3 mb-4">
           <Btn onClick={() => fileRef.current && fileRef.current.click()} disabled={recording}>{file ? 'Choose another file' : 'Upload audio or video'}</Btn>
           <button onClick={toggleRecord} className={`flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-medium transition-colors ${recording ? 'bg-red-500 text-white' : 'border border-sandDark text-charcoal hover:bg-sand'}`}>
@@ -1463,8 +1486,8 @@ const SpeechToText = ({ onToast, onSendToTTS }) => {
           <SearchableDropdown options={STT_LANGS} value={language} onChange={setLanguage} placeholder="Language spoken" label="Language spoken" icon={Icons.Globe} />
           <label className="flex items-center gap-2 text-sm text-charcoal cursor-pointer select-none pb-3"><input type="checkbox" checked={speakersOn} onChange={(e) => setSpeakersOn(e.target.checked)} className="accent-teal w-4 h-4" /> Detect different speakers</label>
         </div>
-        <Btn primary onClick={transcribe} disabled={!file || busy === 'transcribe' || recording}>{busy === 'transcribe' ? 'Transcribing... this can take a minute' : 'Convert to text'}</Btn>
-      </div>
+        <Btn primary onClick={transcribe} disabled={!file || recording}>{busy === 'transcribe' ? 'Transcribing... this can take a minute' : 'Convert to text'}</Btn>
+      </fieldset>
 
       {segments && segments.length > 0 && (
         <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] gap-6 items-start">
@@ -1490,7 +1513,7 @@ const SpeechToText = ({ onToast, onSendToTTS }) => {
               ))}
             </div>
             <div className="flex flex-wrap gap-2 mt-4 pt-4 border-t border-sandDark">
-              <Btn onClick={doSummary} disabled={busy === 'summary'}>{busy === 'summary' ? 'Summarizing...' : 'Summary & chapters'}</Btn>
+              <Btn onClick={doSummary} disabled={Boolean(busy)}>{busy === 'summary' ? 'Summarizing...' : 'Summary & chapters'}</Btn>
               <Btn onClick={() => onSendToTTS(onlyText())}>Read it aloud</Btn>
             </div>
           </div>
@@ -1508,10 +1531,10 @@ const SpeechToText = ({ onToast, onSendToTTS }) => {
 
             <div className="bg-warmWhite border border-sandDark rounded-2xl p-5 animate-fadeIn card-elevated">
               <h3 className="text-sm font-semibold text-charcoal mb-3">Translate the transcript</h3>
-              <div className="flex flex-col gap-3 mb-3">
-                <SearchableDropdown options={LANGUAGES} value={target} onChange={setTarget} placeholder="Translate to" label="Translate to" icon={Icons.Globe} />
-                <Btn primary onClick={doTranslate} disabled={busy === 'translate'}>{busy === 'translate' ? 'Translating...' : 'Translate'}</Btn>
-              </div>
+              <fieldset disabled={Boolean(busy)} className="min-w-0 flex flex-col gap-3 mb-3">
+                <SearchableDropdown options={LANGUAGES} value={target} onChange={value => { setTarget(value); setTranslation(''); }} placeholder="Translate to" label="Translate to" icon={Icons.Globe} />
+                <Btn primary onClick={doTranslate}>{busy === 'translate' ? 'Translating...' : 'Translate'}</Btn>
+              </fieldset>
               {translation && (
                 <>
                   <div dir="auto" className="p-4 bg-sand/40 border border-sandDark rounded-xl text-sm text-charcoal whitespace-pre-wrap max-h-80 overflow-y-auto">{translation}</div>
@@ -1777,7 +1800,7 @@ const VoiceAssistant = ({ onToast }) => {
   const [isListening, setIsListening] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [isSpeaking, setIsSpeaking] = useState(false);
-  const [language, setLanguage] = useState('en');
+  const [language, setLanguage] = useState(() => readSettings().defaultLang);
   const [voice, setVoice] = useState('Kore');
   const [speakReplies, setSpeakReplies] = useState(true);
   const recognitionRef = useRef(null);
@@ -1786,7 +1809,7 @@ const VoiceAssistant = ({ onToast }) => {
   const bottomRef = useRef(null);
   const speakRepliesRef = useRef(true);
   const voiceRef = useRef('Kore');
-  const languageRef = useRef('en');
+  const languageRef = useRef(language);
   const [handsFree, setHandsFree] = useState(false);
   const handsFreeRef = useRef(false);
   const startListeningRef = useRef(() => {});
@@ -2131,15 +2154,40 @@ const StudioDB = {
   },
   async get(key) {
     const db = await StudioDB.open();
-    return new Promise((resolve, reject) => { const r = db.transaction('kv').objectStore('kv').get(key); r.onsuccess = () => resolve(r.result); r.onerror = () => reject(r.error); });
+    try {
+      return await new Promise((resolve, reject) => {
+        const request = db.transaction('kv').objectStore('kv').get(key);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+    } finally {
+      db.close();
+    }
   },
-  async set(key, value) {
+  async write(change) {
     const db = await StudioDB.open();
-    return new Promise((resolve, reject) => { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').put(value, key); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); });
+    try {
+      await new Promise((resolve, reject) => {
+        const tx = db.transaction('kv', 'readwrite');
+        tx.oncomplete = resolve;
+        tx.onabort = () => reject(tx.error);
+        change(tx.objectStore('kv'));
+      });
+    } finally {
+      db.close();
+    }
   },
-  async del(key) {
-    const db = await StudioDB.open();
-    return new Promise((resolve, reject) => { const tx = db.transaction('kv', 'readwrite'); tx.objectStore('kv').delete(key); tx.oncomplete = resolve; tx.onerror = () => reject(tx.error); });
+  set(key, value) {
+    return StudioDB.write(store => store.put(value, key));
+  },
+  updateRecordings(update) {
+    return StudioDB.write(store => {
+      const request = store.get('recordings');
+      request.onsuccess = () => {
+        const stored = request.result;
+        store.put(update(Array.isArray(stored) ? stored : []), 'recordings');
+      };
+    });
   }
 };
 
@@ -2214,7 +2262,7 @@ const RecordingStudio = ({ onToast, onSave }) => {
   // recorder
   const [devices, setDevices] = useState([]);
   const [deviceId, setDeviceId] = useState('');
-  const [recState, setRecState] = useState('idle'); // idle | recording | paused
+  const [recState, setRecState] = useState('idle'); // idle | starting | recording | paused
   const [elapsed, setElapsed] = useState(0);
   const [level, setLevel] = useState(0);
   const rec = useRef({});
@@ -2222,52 +2270,90 @@ const RecordingStudio = ({ onToast, onSave }) => {
   const play = useRef({ sources: [], startedAt: 0, startPos: 0, raf: 0 });
   const trackCounter = useRef(1);
   const tracksRef = useRef([]);
-  tracksRef.current = tracks;
+  const mounted = useRef(false);
+  const trackWavs = useRef(new WeakMap());
 
   const total = Math.max(10, ...tracks.map(t => t.offset + t.buffer.duration));
   const selTrack = tracks.find(t => t.id === selId) || null;
 
+  const saveProject = async (next, clearDraft = false) => {
+    const project = next.map(({ buffer, ...track }) => {
+      const wav = trackWavs.current.get(buffer) || AudioUtil.toWav(buffer);
+      trackWavs.current.set(buffer, wav);
+      return { ...track, wav };
+    });
+    await StudioDB.write(store => {
+      store.put(project, 'project');
+      if (clearDraft) store.delete('draft');
+    });
+  };
+
   // Load saved project and any unsaved recording draft.
   useEffect(() => {
+    mounted.current = true;
     (async () => {
       try {
         const saved = await StudioDB.get('project');
         const list = [];
-        for (const s of saved || []) list.push({ id: s.id, name: s.name, offset: s.offset, gain: s.gain, muted: s.muted, buffer: await AudioUtil.decode(s.wav) });
-        const draft = await StudioDB.get('draft');
-        if (draft && draft.size > 1000) {
-          try { list.push({ id: 'rec' + Date.now(), name: 'Recovered recording', offset: 0, gain: 1, muted: false, buffer: await AudioUtil.decode(draft) }); onToast('Recovered an unsaved recording', 'info'); } catch (e) { /* draft unreadable */ }
-          await StudioDB.del('draft');
+        for (const { wav, ...track } of saved || []) {
+          const buffer = await AudioUtil.decode(wav);
+          trackWavs.current.set(buffer, wav);
+          list.push({ ...track, buffer });
         }
+        const draft = await StudioDB.get('draft');
+        if (!mounted.current) return;
+        if (draft && draft.size > 1000) {
+          try {
+            const buffer = await AudioUtil.decode(draft);
+            if (!mounted.current) return;
+            list.push({ id: 'rec' + Date.now(), name: 'Recovered recording', offset: 0, gain: 1, muted: false, buffer });
+            await saveProject(list, true);
+            if (mounted.current) onToast('Recovered an unsaved recording', 'info');
+          } catch (e) {
+            if (mounted.current) onToast('Could not recover the recording draft', 'warning');
+          }
+        }
+        if (!mounted.current) return;
         trackCounter.current = list.length + 1;
+        tracksRef.current = list;
         setTracks(list);
-      } catch (e) { console.error('Studio load failed', e); }
-      setLoaded(true);
+      } catch (e) {
+        if (mounted.current) onToast('Could not load the saved project', 'error');
+      }
+      if (mounted.current) setLoaded(true);
     })();
     navigator.mediaDevices?.enumerateDevices().then(d => setDevices(d.filter(x => x.kind === 'audioinput'))).catch(() => {});
-    return () => { stopPlayback(); rec.current.stream?.getTracks().forEach(t => t.stop()); cancelAnimationFrame(rec.current.raf); };
+    return () => {
+      mounted.current = false;
+      stopPlayback();
+      const { mr, stream, raf } = rec.current;
+      if (mr && mr.state !== 'inactive') mr.stop();
+      stream?.getTracks().forEach(t => t.stop());
+      cancelAnimationFrame(raf);
+    };
   }, []);
 
-  // Auto-save the project whenever it changes.
-  useEffect(() => {
-    if (!loaded) return;
-    const id = setTimeout(() => {
-      StudioDB.set('project', tracks.map(t => ({ id: t.id, name: t.name, offset: t.offset, gain: t.gain, muted: t.muted, wav: AudioUtil.toWav(t.buffer) }))).catch(() => {});
-    }, 800);
-    return () => clearTimeout(id);
-  }, [tracks, loaded]);
+  const applyTracks = (next, clearDraft) => {
+    tracksRef.current = next;
+    setTracks(next);
+    saveProject(next, clearDraft).catch(() => onToast('Could not save the studio project', 'error'));
+  };
 
   // Every edit goes through here so Undo works.
-  const commit = (next) => { setHistory(h => [...h.slice(-19), tracksRef.current]); setTracks(next); };
+  const commit = (next, clearDraft) => {
+    const previous = tracksRef.current;
+    setHistory(h => [...h.slice(-19), previous]);
+    applyTracks(next, clearDraft);
+  };
   const undo = () => {
     if (!history.length) return;
-    setTracks(history[history.length - 1]);
+    applyTracks(history[history.length - 1]);
     setHistory(h => h.slice(0, -1));
   };
   const updateTrack = (id, fn) => commit(tracks.map(t => t.id === id ? fn(t) : t));
-  const addTrack = (buffer, name, extra = {}) => {
+  const addTrack = (buffer, name, extra = {}, clearDraft = false) => {
     const t = { id: 't' + Date.now() + Math.random().toString(36).slice(2, 5), name, buffer, offset: 0, gain: 1, muted: false, ...extra };
-    commit([...tracksRef.current, t]); setSelId(t.id); setSelection({ start: 0, end: 0 });
+    commit([...tracksRef.current, t], clearDraft); setSelId(t.id); setSelection({ start: 0, end: 0 });
     return t;
   };
 
@@ -2280,7 +2366,11 @@ const RecordingStudio = ({ onToast, onSave }) => {
   const startPlayback = async () => {
     stopPlayback();
     const ctx = audioCtx(); await ctx.resume();
-    const from = playhead >= total - 0.05 ? 0 : playhead;
+    if (!mounted.current) return;
+    const audibleTracks = tracksRef.current.filter(t => !t.muted);
+    if (!audibleTracks.length) return;
+    const end = Math.max(...audibleTracks.map(t => t.offset + t.buffer.duration));
+    const from = playhead >= end ? 0 : playhead;
     const p = play.current; p.startedAt = ctx.currentTime; p.startPos = from;
     for (const t of tracksRef.current) {
       if (t.muted) continue;
@@ -2325,11 +2415,14 @@ const RecordingStudio = ({ onToast, onSave }) => {
 
   const startRecording = async () => {
     if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) { onToast('Recording is not supported in this browser', 'error'); return; }
+    let stream;
+    setRecState('starting');
     try {
       stopPlayback();
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: deviceId ? { deviceId: { exact: deviceId } } : true });
-      navigator.mediaDevices.enumerateDevices().then(d => setDevices(d.filter(x => x.kind === 'audioinput')));
+      stream = await navigator.mediaDevices.getUserMedia({ audio: deviceId ? { deviceId: { exact: deviceId } } : true });
       const ctx = audioCtx(); await ctx.resume();
+      if (!mounted.current) { stream.getTracks().forEach(t => t.stop()); return; }
+      navigator.mediaDevices.enumerateDevices().then(d => setDevices(d.filter(x => x.kind === 'audioinput'))).catch(() => {});
       const analyser = ctx.createAnalyser(); analyser.fftSize = 1024;
       ctx.createMediaStreamSource(stream).connect(analyser);
       const mr = new MediaRecorder(stream);
@@ -2338,12 +2431,13 @@ const RecordingStudio = ({ onToast, onSave }) => {
       mr.onstop = async () => {
         cancelAnimationFrame(rec.current.raf);
         stream.getTracks().forEach(t => t.stop());
+        if (!mounted.current) return;
         try {
           const buffer = await AudioUtil.decode(new Blob(chunks, { type: mr.mimeType }));
-          addTrack(buffer, `Recording ${trackCounter.current++}`);
+          if (!mounted.current) return;
+          addTrack(buffer, `Recording ${trackCounter.current++}`, {}, true);
           onToast('Recording added as a new track', 'success');
         } catch (e) { onToast('Could not read the recording', 'error'); }
-        await StudioDB.del('draft').catch(() => {});
         setRecState('idle'); setElapsed(0); setLevel(0);
         if (liveCanvas.current) liveCanvas.current.getContext('2d').clearRect(0, 0, liveCanvas.current.width, liveCanvas.current.height);
       };
@@ -2352,6 +2446,9 @@ const RecordingStudio = ({ onToast, onSave }) => {
       setRecState('recording'); setElapsed(0);
       rec.current.raf = requestAnimationFrame(drawLive);
     } catch (err) {
+      stream?.getTracks().forEach(t => t.stop());
+      if (!mounted.current) return;
+      setRecState('idle');
       onToast(err.name === 'NotAllowedError' ? 'Microphone permission was denied' : 'Could not start the microphone', 'error');
     }
   };
@@ -2392,6 +2489,7 @@ const RecordingStudio = ({ onToast, onSave }) => {
     if (!file) return;
     try {
       const buffer = await AudioUtil.decode(file);
+      if (!mounted.current) return;
       addTrack(buffer, asMusic ? `Music: ${file.name}` : file.name, asMusic ? { gain: 0.3 } : {});
       onToast(asMusic ? 'Background music added at low volume. Adjust it with the slider.' : 'Audio added', 'success');
     } catch (e) { onToast('Could not read that audio file', 'error'); }
@@ -2404,9 +2502,7 @@ const RecordingStudio = ({ onToast, onSave }) => {
     try {
       let blob = AudioUtil.toWav(mixed);
       if (format !== 'wav' && !saveToLibrary) {
-        const res = await fetch(`${API_BASE}/api/convert?format=${format}`, { method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: blob });
-        if (!res.ok) throw new Error('Conversion failed');
-        blob = await res.blob();
+        blob = await convertAudio(blob, format);
       }
       const url = URL.createObjectURL(blob);
       if (saveToLibrary) {
@@ -2434,7 +2530,7 @@ const RecordingStudio = ({ onToast, onSave }) => {
       />
 
       {/* Recorder */}
-      <div className="bg-warmWhite border border-sandDark rounded-2xl p-5 mb-5">
+      <fieldset disabled={!loaded || recState === 'starting'} className="min-w-0 bg-warmWhite border border-sandDark rounded-2xl p-5 mb-5 disabled:opacity-60">
         <div className="flex flex-wrap items-center gap-3 mb-3">
           <select value={deviceId} onChange={(e) => setDeviceId(e.target.value)} disabled={recState !== 'idle'} className="border border-sandDark rounded-lg px-3 py-2 text-sm bg-warmWhite max-w-xs" aria-label="Microphone">
             <option value="">Default microphone</option>
@@ -2451,13 +2547,13 @@ const RecordingStudio = ({ onToast, onSave }) => {
           {recState === 'idle' && <button onClick={startRecording} className="flex items-center gap-2 px-5 py-2.5 bg-red-500 hover:bg-red-600 text-white rounded-xl text-sm font-medium"><span className="w-2.5 h-2.5 rounded-full bg-white" /> Record</button>}
           {recState === 'recording' && <button onClick={pauseRecording} className="px-5 py-2.5 bg-accent text-white rounded-xl text-sm font-medium">Pause</button>}
           {recState === 'paused' && <button onClick={resumeRecording} className="px-5 py-2.5 bg-teal text-white rounded-xl text-sm font-medium">Resume</button>}
-          {recState !== 'idle' && <button onClick={stopRecording} className="flex items-center gap-2 px-5 py-2.5 bg-charcoal text-white rounded-xl text-sm font-medium"><Icons.Square s={14} /> Stop & add track</button>}
+          {(recState === 'recording' || recState === 'paused') && <button onClick={stopRecording} className="flex items-center gap-2 px-5 py-2.5 bg-charcoal text-white rounded-xl text-sm font-medium"><Icons.Square s={14} /> Stop & add track</button>}
           {recState === 'idle' && <>
             <label className="px-4 py-2.5 border-2 border-teal text-teal hover:bg-teal hover:text-white rounded-xl text-sm font-medium cursor-pointer transition-colors">Import audio<input type="file" accept="audio/*,video/*" className="hidden" onChange={(e) => { addFile(e.target.files[0], false); e.target.value = ''; }} /></label>
             <label className="px-4 py-2.5 border border-sandDark text-charcoal hover:bg-sand rounded-xl text-sm font-medium cursor-pointer transition-colors">Add background music<input type="file" accept="audio/*" className="hidden" onChange={(e) => { addFile(e.target.files[0], true); e.target.value = ''; }} /></label>
           </>}
         </div>
-      </div>
+      </fieldset>
 
       {/* Transport + edit toolbar */}
       <div className="bg-warmWhite border border-sandDark rounded-2xl p-5 mb-5">
@@ -2686,13 +2782,17 @@ const MyRecordings = ({ recordings, onDelete, onRename, onToast }) => {
 // SETTINGS
 // ============================================
 const Settings = ({ onToast, theme, setTheme }) => {
-  const stored = (() => { try { return JSON.parse(localStorage.getItem('vozlens-settings') || '{}'); } catch (e) { return {}; } })();
-  const [autoSave, setAutoSave] = useState(stored.autoSave !== false);
-  const [defaultLang, setDefaultLang] = useState(stored.defaultLang || 'en');
-  const [quality, setQuality] = useState(stored.quality || 'high');
+  const [stored] = useState(readSettings);
+  const [autoSave, setAutoSave] = useState(stored.autoSave);
+  const [defaultLang, setDefaultLang] = useState(stored.defaultLang);
+  const [quality, setQuality] = useState(stored.quality);
   const saveSettings = () => {
-    try { localStorage.setItem('vozlens-settings', JSON.stringify({ autoSave, defaultLang, quality })); } catch (e) { /* storage unavailable */ }
-    onToast('Settings saved successfully', 'success');
+    try {
+      localStorage.setItem('vozlens-settings', JSON.stringify({ autoSave, defaultLang, quality }));
+      onToast('Settings saved successfully', 'success');
+    } catch (e) {
+      onToast('Could not save settings in this browser', 'error');
+    }
   };
   return (
     <div className={PAGE_SHELL}>
@@ -2735,7 +2835,7 @@ const Settings = ({ onToast, theme, setTheme }) => {
             <div className="flex items-center justify-between gap-3 p-4 bg-sand rounded-xl">
               <div>
                 <p className="text-sm font-medium text-charcoal">Auto-save recordings</p>
-                <p className="text-xs text-charcoalLight">Automatically save all generated audio</p>
+                <p className="text-xs text-charcoalLight">Save generated speech to My Recordings</p>
               </div>
               <button onClick={() => setAutoSave(!autoSave)} role="switch" aria-checked={autoSave} aria-label="Auto-save recordings" className={`w-12 h-6 rounded-full transition-colors relative flex-shrink-0 ${autoSave ? 'bg-teal' : 'bg-sandDark'}`}>
                 <div className={`w-5 h-5 rounded-full bg-white absolute top-0.5 transition-transform ${autoSave ? 'translate-x-6' : 'translate-x-0.5'}`} />
@@ -2753,16 +2853,16 @@ const Settings = ({ onToast, theme, setTheme }) => {
                   <p className="text-sm font-medium text-charcoal">Default Language</p>
                   <p className="text-xs text-charcoalLight">Language used by default in new sessions</p>
                 </div>
-                <select value={defaultLang} onChange={(e) => setDefaultLang(e.target.value)} className="min-h-[44px] px-3 py-2 bg-warmWhite border border-sandDark rounded-lg text-sm outline-none focus:border-teal">
+                <select aria-label="Default Language" value={defaultLang} onChange={(e) => setDefaultLang(e.target.value)} className="min-h-[44px] px-3 py-2 bg-warmWhite border border-sandDark rounded-lg text-sm outline-none focus:border-teal">
                   {LANGUAGES.map(l => <option key={l.code} value={l.code}>{l.flag} {l.name}</option>)}
                 </select>
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3 p-4 bg-sand rounded-xl">
                 <div>
                   <p className="text-sm font-medium text-charcoal">Audio Quality</p>
-                  <p className="text-xs text-charcoalLight">Higher quality uses more data</p>
+                  <p className="text-xs text-charcoalLight">Applies to MP3, OGG, M4A and MP4 exports</p>
                 </div>
-                <select value={quality} onChange={(e) => setQuality(e.target.value)} className="min-h-[44px] px-3 py-2 bg-warmWhite border border-sandDark rounded-lg text-sm outline-none focus:border-teal">
+                <select aria-label="Audio Quality" value={quality} onChange={(e) => setQuality(e.target.value)} className="min-h-[44px] px-3 py-2 bg-warmWhite border border-sandDark rounded-lg text-sm outline-none focus:border-teal">
                   <option value="standard">Standard</option>
                   <option value="high">High</option>
                   <option value="ultra">Ultra</option>
@@ -2832,9 +2932,8 @@ const App = () => {
   const showToast = (message, type) => setToast({ message, type });
 
   const persistRecordings = (update) => {
-    StudioDB.get('recordings')
-      .then(stored => StudioDB.set('recordings', update(Array.isArray(stored) ? stored : [])))
-      .catch(() => { /* storage full or unavailable */ });
+    StudioDB.updateRecordings(update)
+      .catch(() => showToast('Could not save the recording change in this browser', 'error'));
   };
 
   const addRecording = (recording) => {

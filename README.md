@@ -126,7 +126,7 @@ Use Chrome or Edge for the best results. Microphone and camera features need you
 | Method | Endpoint | Description |
 | --- | --- | --- |
 | `POST` | `/api/tts/synthesize` | Generate speech (WAV). Body: `text`, `voice`, `speed`, `style`, `customStyle` |
-| `POST` | `/api/convert?format=` | Convert a WAV body to `mp3`, `ogg`, `m4a`, `wav` or `mp4` |
+| `POST` | `/api/convert?format=&quality=` | Convert a WAV body to `mp3`, `ogg`, `m4a`, `wav` or `mp4`. Compressed exports accept `standard`, `high` (default) or `ultra` |
 | `POST` | `/api/tts/generate` | Save a text-to-speech entry to recordings |
 | `GET` | `/api/voices/:language` | List the available voices |
 | `GET` | `/api/styles` | List the mood presets |
@@ -165,6 +165,8 @@ Use Chrome or Edge for the best results. Microphone and camera features need you
 3. Open **Emotions** to choose a mood, write your own style, or add laugh, sigh and pause effects at the cursor
 4. Click **Generate & Save**. The voice is created and shown in the player; nothing downloads automatically
 5. Click **Download** and choose MP3, WAV, OGG, M4A or MP4
+
+In **Settings**, turn off **Auto-save recordings** to generate audio without adding it to My Recordings. **Audio Quality** applies to compressed downloads from Text to Speech and Recording Studio.
 
 ### Scan Text
 

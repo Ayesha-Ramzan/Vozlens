@@ -77,7 +77,7 @@ const upload = multer({
 // Backend stores the generated audio
 // ============================================
 app.post('/api/tts/generate', (req, res) => {
-  const { text, language, voice, voiceName } = req.body;
+  const { text, language, voiceName } = req.body;
 
   if (typeof text !== 'string' || !text.trim()) {
     return res.status(400).json({ error: 'Text is required' });
@@ -96,8 +96,8 @@ app.post('/api/tts/generate', (req, res) => {
     text,
     date: timestamp,
     feature: 'Text to Speech',
-    language: language || 'en',
-    voice: voiceName || 'Default',
+    language: typeof language === 'string' && language.trim() ? language : 'en',
+    voice: typeof voiceName === 'string' && voiceName.trim() ? voiceName : 'Default',
     duration: `${Math.floor(duration / 60)}:${(duration % 60).toString().padStart(2, '0')}`,
     audioUrl: null, // synthesis happens in the browser via the Web Speech API
     thumbnail: 'wave',
@@ -120,7 +120,7 @@ app.get('/api/recordings', (req, res) => {
   const { search, filter } = req.query;
   let result = [...recordings];
 
-  if (search) {
+  if (typeof search === 'string' && search) {
     const q = search.toLowerCase();
     result = result.filter(r => 
       r.title.toLowerCase().includes(q) || 
@@ -332,23 +332,34 @@ app.post('/api/tts/synthesize', async (req, res) => {
 });
 
 // Convert a WAV upload into mp3 / ogg / m4a / wav / mp4.
+const EXPORT_QUALITIES = {
+  standard: { mp3: '5', ogg: '3', aac: '96k' },
+  high: { mp3: '2', ogg: '5', aac: '192k' },
+  ultra: { mp3: '0', ogg: '8', aac: '256k' }
+};
 const FORMATS = {
-  mp3: { args: ['-codec:a', 'libmp3lame', '-q:a', '2', '-f', 'mp3'], type: 'audio/mpeg' },
-  ogg: { args: ['-codec:a', 'libvorbis', '-q:a', '5', '-f', 'ogg'], type: 'audio/ogg' },
-  m4a: { args: ['-codec:a', 'aac', '-b:a', '192k', '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4'], type: 'audio/mp4' },
-  wav: { args: ['-f', 'wav'], type: 'audio/wav' },
+  mp3: { args: q => ['-codec:a', 'libmp3lame', '-q:a', q.mp3, '-f', 'mp3'], type: 'audio/mpeg' },
+  ogg: { args: q => ['-codec:a', 'libvorbis', '-q:a', q.ogg, '-f', 'ogg'], type: 'audio/ogg' },
+  m4a: { args: q => ['-codec:a', 'aac', '-b:a', q.aac, '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4'], type: 'audio/mp4' },
+  wav: { args: () => ['-f', 'wav'], type: 'audio/wav' },
   mp4: {
     // The audio drawn as an animated waveform, so the video is more than a black screen.
     waveform: true,
-    args: ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-c:a', 'aac', '-b:a', '192k',
+    args: q => ['-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-preset', 'veryfast', '-c:a', 'aac', '-b:a', q.aac,
       '-movflags', 'frag_keyframe+empty_moov', '-f', 'mp4'],
     type: 'video/mp4'
   }
 };
 
 app.post('/api/convert', express.raw({ type: ['audio/*', 'application/octet-stream'], limit: '50mb' }), (req, res) => {
-  const fmt = FORMATS[req.query.format];
-  if (!fmt) return res.status(400).json({ error: 'Unsupported format' });
+  const { format, quality = 'high' } = req.query;
+  if (typeof format !== 'string' || !Object.hasOwn(FORMATS, format)) {
+    return res.status(400).json({ error: 'Unsupported format' });
+  }
+  if (typeof quality !== 'string' || !Object.hasOwn(EXPORT_QUALITIES, quality)) {
+    return res.status(400).json({ error: 'Unsupported audio quality' });
+  }
+  const fmt = FORMATS[format];
   if (!Buffer.isBuffer(req.body) || !req.body.length) return res.status(400).json({ error: 'Audio body is required' });
   if (!ffmpegPath) return res.status(501).json({ error: 'ffmpeg is not available on this server' });
 
@@ -358,7 +369,7 @@ app.post('/api/convert', express.raw({ type: ['audio/*', 'application/octet-stre
       '-filter_complex', "[0:a]showwaves=s=1280x720:mode=cline:colors=0x8E9196:rate=25:scale=sqrt,lutrgb=r='clip(val*5,0,255)':g='clip(val*5,0,255)':b='clip(val*5,0,255)',format=rgba[w];[1:v][w]overlay=format=auto,format=yuv420p[v]",
       '-map', '[v]', '-map', '0:a', '-shortest');
   }
-  args.push(...fmt.args, 'pipe:1');
+  args.push(...fmt.args(EXPORT_QUALITIES[quality]), 'pipe:1');
 
   const ff = spawn(ffmpegPath, args);
   const chunks = [];
